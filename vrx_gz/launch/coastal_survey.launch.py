@@ -6,13 +6,16 @@
   ros2 launch vrx_gz coastal_survey.launch.py world:=claytor_lake_calm x:=0 y:=0 yaw:=0
 
 Besides the standard VRX bridges this starts:
+  * /wamv/sensors/lidars/lidar_wamv_sensor/points contains uncompensated raw
+    sequential sweeps with a per-point 'time' field by default. The original
+    instantaneous Gazebo snapshots are available as .../points_instantaneous.
+    Set lidar_scan_mode:=instantaneous to output single-time scans with time=0.
   * static TF wamv/base_link -> wamv/wamv/base_link, joining the world pose
     tree (pose_tf_broadcaster) with the robot_state_publisher / sensor tree,
     so everything resolves in the 'world' frame
   * /wamv/ground_truth/odometry (nav_msgs/Odometry, world frame, 50 Hz)
   * lidar_sim: /wamv/sensors/lidars/lidar_wamv_sensor/points_filtered
-    (no through-water or own-vessel returns; material-dependent intensity,
-    signal_db, detection limit and material label)
+    (same time-sliced scan with below-water returns removed only)
   * omniscan3d_sim: /wamv/sensors/sonars/omniscan3d/points (x y z angle tof pwr
     pt_type material) and .../os3d_point_set (Cerulean Ping Protocol packets,
     id 3104); pwr uses material-dependent backscatter
@@ -41,6 +44,9 @@ def launch(context, *args, **kwargs):
     headless = cfg('headless').lower() == 'true'
     paused = cfg('paused').lower() == 'true'
     sim_mode = cfg('sim_mode')
+    lidar_scan_mode = cfg('lidar_scan_mode').lower()
+    if lidar_scan_mode not in ('sequential', 'instantaneous'):
+        raise ValueError('lidar_scan_mode must be sequential or instantaneous')
 
     with open(os.path.join(share, 'config', 'coastal_spawn_poses.yaml')) as f:
         pose = list(yaml.safe_load(f).get(world, [0, 0, 0, 0, 0, 0]))
@@ -52,6 +58,7 @@ def launch(context, *args, **kwargs):
         get_package_share_directory('wamv_gazebo'), 'urdf', 'wamv_survey.urdf.xacro')
     robot = Model('wamv', 'wam-v', pose)
     robot.set_urdf(urdf)
+    robot.lidar_bridge_input = 'sensors/lidars/lidar_wamv_sensor/points_instantaneous'
 
     actions = []
     actions += vrx_gz.launch.simulation(world, headless, paused,
@@ -74,7 +81,8 @@ def launch(context, *args, **kwargs):
             package='vrx_gz', executable='lidar_sim.py',
             name='lidar_sim', output='screen',
             parameters=[{'use_sim_time': True, 'world': world,
-                         'water_level': 0.0, 'margin': 0.0}]))
+                         'water_level': 0.0, 'margin': 0.0,
+                         'scan_mode': lidar_scan_mode}]))
         fresh = world.startswith('claytor_lake')   # reservoir: fresh water
         actions.append(Node(
             package='vrx_gz', executable='omniscan3d_sim.py',
@@ -98,6 +106,8 @@ def generate_launch_description():
                                           'nbs_surf_epoch{0,1,2} | ocean_view_norfolk'),
         DeclareLaunchArgument('rviz', default_value='true',
                               description='start RViz with the survey layout'),
+        DeclareLaunchArgument('lidar_scan_mode', default_value='sequential',
+                              description='sequential (default) | instantaneous'),
         DeclareLaunchArgument('rviz_config', default_value='',
                               description='RViz config (default: config/coastal_survey.rviz)'),
         DeclareLaunchArgument('sim_mode', default_value='full',
