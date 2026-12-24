@@ -1,0 +1,84 @@
+# Survey conditions for coastal_survey.launch.py.
+#
+#   conditions:=moderate              one of the sets below
+#   conditions:=/path/to/mine.yaml    a file with the keys of one set
+#   set:="water_level=0.3 gnss=rtk_interrupted waves.period=4"
+#                                     single values, on top of the set
+#   seed:=2                           random draw of waves, gusts, current
+#                                     variation, GNSS errors and sensor noise
+#
+# Directions are where waves, wind and current go to, in degrees ENU
+# (0 = to the east, 90 = to the north).
+
+# Every key with its default. null: as in the world file.
+defaults:
+  waves:
+    significant_height: null    # [m]
+    period: null                # peak period [s]
+    direction_deg: null
+    depth: null                 # water depth felt by the waves [m]
+    gamma: null                 # JONSWAP peak enhancement
+    spreading: null             # exponent of cos^n
+    number: null                # wave components
+  water_level: 0.0              # height above z = 0 of the terrain (tide) [m]
+  current:
+    speed: 0.0                  # mean [m/s]
+    direction_deg: 0.0
+    std: 0.0                    # slow variation, per axis [m/s]
+  wind:
+    speed: 0.0                  # mean [m/s]
+    direction_deg: null         # null: with the waves
+    gust_std: 0.0               # [m/s]
+    gust_time: 5.0              # time constant of the gusts [s]
+  gnss: rtk                     # one of the entries of gnss below
+  time_offset:                  # error of the time stamps [s]
+    lidar: 0.0
+    sonar: 0.0
+    gnss: 0.0
+
+# Waves of a given wind: Hs and Tp of light, moderate and rough are those of
+# winds of 3.8, 5.2 and 8.7 m/s over a fetch of 17, 32 and 37 km (fetch-limited
+# formulas of the Shore Protection Manual, 1984). Gusts (12 % of the mean) and
+# currents are assumed values.
+sets:
+  world: {}                     # only what the world file says
+  calm:
+    waves: {significant_height: 0.0}
+  light:
+    waves: {significant_height: 0.25, period: 2.5}
+    wind: {speed: 3.8, gust_std: 0.45}
+    current: {speed: 0.1, std: 0.03}
+  moderate:
+    waves: {significant_height: 0.5, period: 3.5}
+    wind: {speed: 5.2, gust_std: 0.6}
+    current: {speed: 0.2, std: 0.05}
+  rough:
+    waves: {significant_height: 1.0, period: 4.5}
+    wind: {speed: 8.7, gust_std: 1.0}
+    current: {speed: 0.3, std: 0.1}
+
+# Tide: at Sewells Point, Norfolk (NOAA 8638610), mean high and mean low water
+# are 0.37 m above and below mean tide level; relative to NAVD88 (the zero of
+# ocean_view_norfolk) they are at +0.29 and -0.45 m.
+
+# GNSS receiver, see vrx_gz/gnss_errors.py for the size of the errors.
+gnss:
+  rtk:
+    solution: rtk_fixed
+  # A USV survey with corrections over the mobile network had RTK 60-67 % of
+  # the time and differential positions otherwise (Specht 2024,
+  # https://pmc.ncbi.nlm.nih.gov/articles/PMC11053715/). The duration of an
+  # interruption is not given there, 30 s is assumed.
+  rtk_interrupted:
+    solution: rtk_fixed
+    fallback: differential
+    interruption_fraction: 0.35
+    interruption_duration: 30.0
+  # No position at all for the given [start, duration] in simulation time [s]
+  rtk_outage:
+    solution: rtk_fixed
+    outages: [[90, 30], [180, 60]]
+  differential:
+    solution: differential
+  single:
+    solution: single

@@ -21,11 +21,13 @@ from collections import deque
 
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from rclpy.time import Time
+from rclpy.time import Duration, Time
 from sensor_msgs.msg import PointCloud2, PointField
 from sensor_msgs_py import point_cloud2 as pc2
+from std_msgs.msg import Header
 import tf2_ros
 
 from vrx_gz.coastal_materials import MaterialMap
@@ -73,6 +75,7 @@ class LidarSim(Node):
         p('world_frame', 'world')
         p('water_level', 0.0)
         p('margin', 0.0)
+        p('time_offset', 0.0)                  # error added to the output stamps [s]
         p('tf_wait_sec', 0.2)                  # sim time a snapshot may wait for its TF
         p('self_frame', 'wamv/wamv/base_link')
         p('self_box_min', [-2.7, -1.4, -0.6])
@@ -173,6 +176,8 @@ class LidarSim(Node):
         if complete is None:
             return
         header, raw_sweep, filtered_sweep = complete
+        header = Header(frame_id=header.frame_id, stamp=(
+            Time.from_msg(header.stamp) + Duration(seconds=self.g('time_offset'))).to_msg())
         self.sweeps += 1
         self.raw_pub.publish(self.make_cloud(header, raw_sweep))
         if filtered_sweep is None:
@@ -226,7 +231,7 @@ def main():
     node = LidarSim()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     node.destroy_node()
     rclpy.try_shutdown()

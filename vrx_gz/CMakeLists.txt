@@ -191,6 +191,7 @@ ament_python_install_package(
 )
 
 install(PROGRAMS
+  scripts/gnss_sim.py
   scripts/lidar_sim.py
   scripts/omniscan3d_sim.py
   DESTINATION lib/${PROJECT_NAME})
@@ -201,6 +202,15 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_wavefield tests/test_wavefield.cc)
   target_link_libraries(test_wavefield Waves)
+
+  find_package(ament_cmake_pytest REQUIRED)
+  foreach(TEST_NAME
+      gnss_errors
+      lidar_returns
+      rolling_scan
+      survey_conditions)
+    ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py)
+  endforeach()
 endif()
 
 #============================================================================

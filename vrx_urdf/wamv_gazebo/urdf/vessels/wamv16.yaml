@@ -8,6 +8,9 @@ hull:                 # two identical demihulls
   x: -0.4             # middle of the demihulls [m]
   y: 1.03             # half the distance between them [m]
   strips: 10          # buoyancy points per demihull
+  draft: 0.11         # at rest, measured in simulation; the spawn height uses it [m]
+
+wind: [0.5, 0.5, 0.33]    # force x, y [N s^2/m^2] and yaw moment [N s^2/m], see USVWind.hh
 
 drag:                 # linear [N s/m, N m s] and quadratic, relative to the water
   xU: 100.0

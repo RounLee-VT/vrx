@@ -4,6 +4,12 @@
   ros2 launch vrx_gz coastal_survey.launch.py world:=cliff_coast_epoch0 rviz:=false
   ros2 launch vrx_gz coastal_survey.launch.py world:=ocean_view_norfolk headless:=true
   ros2 launch vrx_gz coastal_survey.launch.py world:=claytor_lake_calm x:=0 y:=0 yaw:=0
+  ros2 launch vrx_gz coastal_survey.launch.py conditions:=moderate seed:=2 \\
+      set:="water_level=0.3 gnss=rtk_interrupted"
+
+Waves, tide, current, wind, GNSS quality and time stamp errors come from
+config/survey_conditions.yaml. The world file with these conditions, the robot
+description and a summary (survey.yaml) are kept in the log folder of the launch.
 
 Besides the standard VRX bridges this starts:
   * /wamv/sensors/lidars/lidar_wamv_sensor/points contains uncompensated raw
@@ -13,7 +19,13 @@ Besides the standard VRX bridges this starts:
   * static TF wamv/base_link -> wamv/wamv/base_link, joining the world pose
     tree (pose_tf_broadcaster) with the robot_state_publisher / sensor tree,
     so everything resolves in the 'world' frame
-  * /wamv/ground_truth/odometry (nav_msgs/Odometry, world frame, 50 Hz)
+  * ground truth, all in the world frame, 50 Hz and with equal stamps:
+    /wamv/ground_truth/odometry (nav_msgs/Odometry), .../water_surface
+    (PoseStamped, height and tilt of the water at the hull), .../water_velocity
+    (TwistStamped, waves plus current at the hull), .../current and .../wind
+    (TwistStamped)
+  * gnss_sim: /wamv/sensors/gps/gps/fix with receiver errors; the exact
+    position is /wamv/ground_truth/gps/fix
   * lidar_sim: /wamv/sensors/lidars/lidar_wamv_sensor/points_filtered
     (same time-sliced scan as a near-IR LiDAR would report it: no below-water
     or own-hull returns, material-dependent intensity, detection limit)
@@ -25,16 +37,20 @@ Besides the standard VRX bridges this starts:
 See vrx_gz/worlds/coastal/README.md.
 """
 
+import json
+import math
 import os
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
+from launch.logging import launch_config
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 import vrx_gz.launch
+from vrx_gz import survey_conditions
 from vrx_gz.model import Model
 
 
@@ -49,24 +65,53 @@ def launch(context, *args, **kwargs):
     if lidar_scan_mode not in ('sequential', 'instantaneous'):
         raise ValueError('lidar_scan_mode must be sequential or instantaneous')
 
+    seed = int(cfg('seed'))
+    wamv_share = get_package_share_directory('wamv_gazebo')
+    with open(os.path.join(wamv_share, 'urdf', 'vessels', f"{cfg('vessel')}.yaml")) as f:
+        vessel = yaml.safe_load(f)
+    log_dir = launch_config.log_dir
+    conditions = survey_conditions.write_world(
+        os.path.join(share, 'worlds', f'{world}.sdf'), os.path.join(log_dir, f'{world}.sdf'),
+        survey_conditions.load(cfg('conditions'), cfg('set')), seed, vessel['wind'])
+    water_level = conditions['water_level']
+    fresh = world.startswith('claytor_lake')   # reservoir: fresh water, else brackish
+    with open(os.path.join(log_dir, 'survey.yaml'), 'w') as f:
+        yaml.safe_dump({'world': world, 'vessel': cfg('vessel'), 'seed': seed,
+                        'conditions': conditions}, f, sort_keys=False)
+
     with open(os.path.join(share, 'config', 'coastal_spawn_poses.yaml')) as f:
         pose = list(yaml.safe_load(f).get(world, [0, 0, 0, 0, 0, 0]))
     for i, k in enumerate(['x', 'y', 'z', 'R', 'P', 'yaw']):
         if cfg(k) != '':
             pose[i] = float(cfg(k))
+        elif k == 'z':
+            pose[i] += water_level - vessel['hull']['draft']
 
-    urdf = cfg('urdf') or os.path.join(
-        get_package_share_directory('wamv_gazebo'), 'urdf', 'wamv_survey.urdf.xacro')
+    urdf = cfg('urdf') or os.path.join(wamv_share, 'urdf', 'wamv_survey.urdf.xacro')
     robot = Model('wamv', 'wam-v', pose)
     robot.set_urdf(urdf)
-    # lidar_sim publishes the time-sliced scan under the original name.
+    if sim_mode == 'full':
+        robot.output_dir = log_dir
+    if not cfg('urdf'):
+        current = conditions['current']
+        direction = math.radians(current['direction_deg'])
+        robot.xacro_args = {
+            'vessel': cfg('vessel'),
+            'water_level': water_level,
+            'water_density': 998 if fresh else 1015,
+            'current': f"{current['speed'] * math.cos(direction):.4f} "
+                       f"{current['speed'] * math.sin(direction):.4f}",
+            'current_std': current['std'],
+            'current_seed': seed}
+    # lidar_sim and gnss_sim publish realistic data under the original names.
     robot.topic_overrides = {
         'sensors/lidars/lidar_wamv_sensor/points':
-            'sensors/lidars/lidar_wamv_sensor/points_instantaneous'}
+            'sensors/lidars/lidar_wamv_sensor/points_instantaneous',
+        'sensors/gps/gps/fix': 'ground_truth/gps/fix'}
 
-    actions = []
-    actions += vrx_gz.launch.simulation(world, headless, paused,
-                                        cfg('extra_gz_args'))
+    actions = [LogInfo(msg=f"Survey conditions: {os.path.join(log_dir, 'survey.yaml')}")]
+    actions += vrx_gz.launch.simulation(os.path.join(log_dir, world), headless, paused,
+                                        f"--seed {seed} {cfg('extra_gz_args')}")
     actions += vrx_gz.launch.spawn(sim_mode, world, [robot], 'wamv')
     if sim_mode in ('full', 'bridge'):
         actions += vrx_gz.launch.competition_bridges(world, False)
@@ -93,9 +138,16 @@ def launch(context, *args, **kwargs):
             package='vrx_gz', executable='lidar_sim.py',
             name='lidar_sim', output='screen',
             parameters=[{'use_sim_time': True, 'world': world,
-                         'water_level': 0.0, 'margin': 0.0,
-                         'scan_mode': lidar_scan_mode}]))
-        fresh = world.startswith('claytor_lake')   # reservoir: fresh water
+                         'water_level': water_level, 'margin': 0.0,
+                         'time_offset': conditions['time_offset']['lidar'],
+                         'seed': seed, 'scan_mode': lidar_scan_mode}]))
+        gnss = dict(conditions['gnss'])
+        gnss['outages'] = json.dumps(gnss.get('outages', []))
+        actions.append(Node(
+            package='vrx_gz', executable='gnss_sim.py',
+            name='gnss_sim', output='screen',
+            parameters=[{'use_sim_time': True, 'seed': seed,
+                         'time_offset': conditions['time_offset']['gnss'], **gnss}]))
         actions.append(Node(
             package='vrx_gz', executable='omniscan3d_sim.py',
             name='omniscan3d_sim', output='screen',
@@ -116,6 +168,15 @@ def generate_launch_description():
         DeclareLaunchArgument('world', default_value='nbs_surf_epoch0',
                               description='claytor_lake_calm | cliff_coast_epoch{0,1,2} | '
                                           'nbs_surf_epoch{0,1,2} | ocean_view_norfolk'),
+        DeclareLaunchArgument('conditions', default_value='world',
+                              description='world | calm | light | moderate | rough | '
+                                          'path of a YAML file (config/survey_conditions.yaml)'),
+        DeclareLaunchArgument('set', default_value='',
+                              description='single conditions, e.g. "water_level=0.3 gnss=single"'),
+        DeclareLaunchArgument('seed', default_value='1',
+                              description='random draw of waves, gusts and sensor errors'),
+        DeclareLaunchArgument('vessel', default_value='wamv16',
+                              description='file in wamv_gazebo/urdf/vessels'),
         DeclareLaunchArgument('rviz', default_value='true',
                               description='start RViz with the survey layout'),
         DeclareLaunchArgument('lidar_scan_mode', default_value='sequential',
