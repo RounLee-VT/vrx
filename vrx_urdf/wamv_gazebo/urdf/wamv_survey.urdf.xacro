@@ -34,6 +34,16 @@
   <xacro:arg name="namespace" default="wamv"/>
   <xacro:arg name="macros_file" default="$(find wamv_gazebo)/urdf/macros.xacro"/>
 
+  <!-- Vessel: hull, drag (file in urdf/vessels/) -->
+  <xacro:arg name="vessel" default="wamv16"/>
+
+  <!-- Water, set by coastal_survey.launch.py from the survey conditions -->
+  <xacro:arg name="water_level" default="0"/>               <!-- [m] -->
+  <xacro:arg name="water_density" default="1025"/>          <!-- [kg/m^3] -->
+  <xacro:arg name="current" default="0 0"/>                 <!-- mean velocity, world x y [m/s] -->
+  <xacro:arg name="current_std" default="0"/>               <!-- variation per axis [m/s] -->
+  <xacro:arg name="current_seed" default="1"/>
+
   <!-- Survey sensor parameters -->
   <xacro:arg name="lidar_type" default="16_beam"/>          <!-- 16_beam | 32_beam -->
   <xacro:arg name="sonar_beams" default="181"/>             <!-- 0.5 deg over 90 deg -->
@@ -59,11 +69,17 @@
   <xacro:property name="namespace" value="$(arg namespace)" scope="global"/>
 
   <!-- Platform, hydrodynamics, thrusters -->
-  <xacro:include filename="$(find wamv_gazebo)/urdf/wamv_gazebo.xacro"/>
+  <xacro:include filename="$(arg macros_file)"/>
+  <xacro:include filename="$(find wamv_gazebo)/urdf/dynamics/survey_dynamics.xacro"/>
+  <xacro:include filename="$(find wamv_description)/urdf/wamv_base.urdf.xacro"/>
   <xacro:include filename="$(find wamv_description)/urdf/battery.xacro"/>
   <xacro:battery prefix="left" position="0 1 0.45" orientation="0 0 0"/>
   <xacro:battery prefix="right" position="0 -1 0.45" orientation="0 0 0"/>
-  <xacro:wamv_gazebo thruster_layout="$(find wamv_gazebo)/urdf/thruster_layouts/wamv_aft_thrusters.xacro"/>
+  <xacro:include filename="$(find wamv_gazebo)/urdf/thruster_layouts/wamv_aft_thrusters.xacro"/>
+  <xacro:property name="vessel" value="${xacro.load_yaml('$(find wamv_gazebo)/urdf/vessels/$(arg vessel).yaml')}"/>
+  <xacro:survey_dynamics vessel="${vessel}"
+    water_level="$(arg water_level)" water_density="$(arg water_density)"
+    current="$(arg current)" current_std="$(arg current_std)" current_seed="$(arg current_seed)"/>
 
   <gazebo>
     <plugin filename="libgz-sim-pose-publisher-system.so"

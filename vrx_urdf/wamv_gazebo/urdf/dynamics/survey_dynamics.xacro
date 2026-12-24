@@ -1,0 +1,83 @@
+<?xml version="1.0"?>
+<!--
+  Dynamics of the survey vessel in waves and current. Same plugins as
+  wamv_gazebo_dynamics_plugin.xacro, with the hull from a vessel file and:
+    * buoyancy on strips along the hull, so that waves shorter than the hull
+      average out, and up to a fully submerged hull
+    * the horizontal pressure force of the waves (surge, sway, yaw)
+    * drag relative to the moving water, which is published as ground truth
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <!-- Points along a demihull, one in the middle of each strip -->
+  <xacro:macro name="hull_strips" params="hull side i:=0">
+    <xacro:if value="${i &lt; hull['strips']}">
+      <point>${hull['x'] + hull['length'] * ((i + 0.5) / hull['strips'] - 0.5)} ${side * hull['y']} 0</point>
+      <xacro:hull_strips hull="${hull}" side="${side}" i="${i + 1}"/>
+    </xacro:if>
+  </xacro:macro>
+
+  <xacro:macro name="demihull_buoyancy" params="hull side water_level water_density">
+    <plugin filename="libSurface.so" name="vrx::Surface">
+      <link_name>${namespace}/base_link</link_name>
+      <hull_length>${hull['length']}</hull_length>
+      <hull_radius>${hull['radius']}</hull_radius>
+      <max_submergence>${2 * hull['radius']}</max_submergence>
+      <horizontal_wave_force>true</horizontal_wave_force>
+      <fluid_level>${water_level}</fluid_level>
+      <fluid_density>${water_density}</fluid_density>
+      <points>
+        <xacro:hull_strips hull="${hull}" side="${side}"/>
+      </points>
+      <wavefield>
+        <topic>/vrx/wavefield/parameters</topic>
+      </wavefield>
+    </plugin>
+  </xacro:macro>
+
+  <xacro:macro name="survey_dynamics" params="vessel water_level water_density current current_std current_seed">
+    <gazebo>
+      <xacro:demihull_buoyancy hull="${vessel['hull']}" side="1"
+        water_level="${water_level}" water_density="${water_density}"/>
+      <xacro:demihull_buoyancy hull="${vessel['hull']}" side="-1"
+        water_level="${water_level}" water_density="${water_density}"/>
+
+      <plugin filename="libSimpleHydrodynamics.so" name="vrx::SimpleHydrodynamics">
+        <link_name>${namespace}/base_link</link_name>
+        <!-- Added mass -->
+        <xDotU>0.0</xDotU>
+        <yDotV>0.0</yDotV>
+        <zDotW>0.0</zDotW>
+        <kDotP>0.0</kDotP>
+        <mDotQ>0.0</mDotQ>
+        <nDotR>0.0</nDotR>
+        <!-- Linear and quadratic drag -->
+        <xacro:property name="drag" value="${vessel['drag']}"/>
+        <xU>${drag['xU']}</xU>
+        <xUU>${drag['xUU']}</xUU>
+        <yV>${drag['yV']}</yV>
+        <yVV>${drag['yVV']}</yVV>
+        <zW>${drag['zW']}</zW>
+        <zWW>${drag['zWW']}</zWW>
+        <kP>${drag['kP']}</kP>
+        <kPP>${drag['kPP']}</kPP>
+        <mQ>${drag['mQ']}</mQ>
+        <mQQ>${drag['mQQ']}</mQQ>
+        <nR>${drag['nR']}</nR>
+        <nRR>${drag['nRR']}</nRR>
+        <!-- Moving water -->
+        <points>
+          <xacro:hull_strips hull="${vessel['hull']}" side="1"/>
+          <xacro:hull_strips hull="${vessel['hull']}" side="-1"/>
+        </points>
+        <wavefield>
+          <topic>/vrx/wavefield/parameters</topic>
+        </wavefield>
+        <fluid_level>${water_level}</fluid_level>
+        <current>${current}</current>
+        <current_std>${current_std}</current_std>
+        <current_seed>${current_seed}</current_seed>
+        <water_topic>/vrx/water</water_topic>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+</robot>

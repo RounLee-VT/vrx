@@ -56,6 +56,14 @@ class Model:
         self.wavefield_size = 0
         self.payload = {}
         self.urdf = ''
+        # Further arguments of the robot xacro
+        self.xacro_args = {}
+        # ROS topics of sensor bridges to publish under another name
+        self.topic_overrides = {}
+        # Folder of the generated URDF. The default is shared by all launches:
+        # set another one to run several simulations at once.
+        self.output_dir = os.path.join(
+            get_package_share_directory('vrx_gazebo'), 'models', model_name, 'tmp')
 
     def is_UAV(self):
         return self.model_type in UAVS
@@ -112,15 +120,9 @@ class Model:
 
             sensor_bridges = vrx_gz.payload_bridges.payload_bridges(
                 world_name, self.model_name, link_name, sensor_name, sensor_type)
-            # Coastal survey routes the simulator's instantaneous cloud to an
-            # internal ROS topic. lidar_sim publishes the time-sliced raw scan
-            # under the original /wamv/.../points name.
-            if (sensor_name == 'lidar_wamv_sensor' and
-                    getattr(self, 'lidar_bridge_input', None)):
-                for bridge in sensor_bridges:
-                    if (bridge.ros_type == 'sensor_msgs/msg/PointCloud2' and
-                            bridge.ros_topic.endswith('/points')):
-                        bridge.ros_topic = self.lidar_bridge_input
+            for bridge in sensor_bridges:
+                bridge.ros_topic = self.topic_overrides.get(
+                    bridge.ros_topic, bridge.ros_topic)
             bridges.extend(sensor_bridges)
 
             if sensor_type == sdf.Sensortype.CAMERA:
@@ -247,19 +249,20 @@ class Model:
         xacro_command.append(f'locked:=true')
         xacro_command.append(f'vrx_sensors_enabled:=true')
         xacro_command.append(f'thruster_config:=H')
+        for name, value in self.xacro_args.items():
+            xacro_command.append(f'{name}:={value}')
         xacro_process = subprocess.Popen(xacro_command,
                                          stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE)
-        stdout = xacro_process.communicate()[0]
+        stdout, stderr = xacro_process.communicate()
+        if xacro_process.returncode != 0:
+            raise RuntimeError(f'xacro failed: {stderr.decode()}')
         urdf_str = codecs.getdecoder('unicode_escape')(stdout)[0]
         print(xacro_command)
 
         # run gz sdf print to generate sdf file
-        model_dir = os.path.join(get_package_share_directory('vrx_gazebo'), 'models', self.model_name)
-        model_tmp_dir = os.path.join(model_dir, 'tmp')
-        model_output_file = os.path.join(model_tmp_dir, 'model.urdf')
-        if not os.path.exists(model_tmp_dir):
-            pathlib.Path(model_tmp_dir).mkdir(parents=True, exist_ok=True)
+        model_output_file = os.path.join(self.output_dir, 'model.urdf')
+        pathlib.Path(self.output_dir).mkdir(parents=True, exist_ok=True)
         with open(model_output_file, 'w') as f:
             f.write(urdf_str)
         command = ['gz', 'sdf', '-p']

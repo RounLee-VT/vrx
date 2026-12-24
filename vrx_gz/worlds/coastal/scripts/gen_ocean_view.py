@@ -112,7 +112,8 @@ def main():
                            description='NOAA CUDEM topobathy, East Ocean View / '
                                        'Little Creek Inlet, Norfolk VA', seed=5)
 
-    waves = tl.wave_params(args.sea_state, math.radians(args.wave_dir_deg))
+    waves = tl.wave_params(args.sea_state, math.radians(args.wave_dir_deg),
+                           tl.nearshore_depth(Z, args.res))
     tl.write_world(os.path.join(VRX_GZ, 'worlds', f'{args.name}.sdf'), args.name,
                    lat0, lon0, 0.0, [tl.include(model, 'terrain')], waves,
                    camera_pose=f'0 {y_north + 150:.0f} 160 0 0.5 -1.57',

@@ -40,6 +40,8 @@ if missing:
              '\n  pip install -r requirements.txt')
 EOF
 
+echo "== water surface mesh"
+$PY gen_water_mesh.py
 echo "== synthetic worlds (claytor_lake_calm, nbs_surf_epoch0-2)"
 $PY gen_synthetic.py
 echo "== cliff coast worlds (cliff_coast_epoch0-2)"

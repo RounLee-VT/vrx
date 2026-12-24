@@ -30,6 +30,20 @@
 
 namespace vrx
 {
+  /// \brief State of the water surface at one horizontal position, from linear
+  /// wave theory.
+  struct WaterSurface
+  {
+    /// \brief Elevation above the still-water level [m].
+    double elevation = 0.0;
+
+    /// \brief Surface slope, d(elevation)/dx and d(elevation)/dy.
+    gz::math::Vector2d slope;
+
+    /// \brief Orbital velocity of the water at the surface [m/s].
+    gz::math::Vector3d velocity;
+  };
+
   /// \brief Class to hold private data for Wavefield.
   class WavefieldPrivate;
 
@@ -105,20 +119,43 @@ namespace vrx
   ///   The period of the mean wave in [s].
   ///
   /// * `<phase>` (double, default: 0.0)
-  ///   The phase of the mean wave.
+  ///   The phase of the mean wave, for PMS and CWR.
   ///
   /// * `<direction>` (double, default: 0.0)
   ///   An angle defining mean wave direction (theta_m)
   ///
   /// * `<model>` (string, default: default)
-  ///   The model used to generate component waves.
-  ///   Should be either "PMS" or "CWR"
+  ///   The model used to generate component waves: "PMS", "CWR" or "JONSWAP".
   ///
   /// * `<gain>` (double, default: 1.0)
   ///   For PMS, the multiplier applied to component amplitudes.
   ///
   /// * `<tau>` (double, default: 2.0)
   ///   Time constant used to gradually increase wavefield at startup.
+  ///
+  /// The JONSWAP model is an irregular, short-crested sea: `<number>`
+  /// components of equal energy whose frequencies, directions and phases are
+  /// drawn from the spectrum, so the surface does not repeat. `<period>` is
+  /// the peak period and `<direction>` the main direction. Additional
+  /// parameters:
+  ///
+  /// * `<significant_height>` (double, default: 0.0)
+  ///   Significant wave height Hs = 4 * std(elevation) [m].
+  ///
+  /// * `<gamma>` (double, default: 3.3)
+  ///   Peak enhancement factor. 1 gives a Pierson-Moskowitz shape.
+  ///
+  /// * `<depth>` (double, default: 0.0)
+  ///   Water depth [m], uniform over the wave field. It enters the dispersion
+  ///   relation and the spectral shape (TMA spectrum). 0 means deep water.
+  ///
+  /// * `<spreading>` (double, default: 4.0)
+  ///   Exponent n of the directional spreading cos^n(theta - theta_m).
+  ///   Negative: all components travel in the main direction.
+  ///
+  /// * `<seed>` (int, default: 1)
+  ///   Seed of the random draw. All plugins with the same parameters compute
+  ///   the same sea.
   ///
   /// ## SDF parameters in secondary mode:
   ///
@@ -140,6 +177,19 @@ namespace vrx
   ///     <tau>2.0</tau>
   ///     <amplitude>0.0</amplitude>
   ///     <steepness>0.0</steepness>
+  ///   </wave>
+  /// </wavefield>
+  ///
+  /// ## Example (primary mode, irregular sea)
+  /// <wavefield>
+  ///   <wave>
+  ///     <model>JONSWAP</model>
+  ///     <number>100</number>
+  ///     <significant_height>0.5</significant_height>
+  ///     <period>3.5</period>
+  ///     <direction>-1.57</direction>
+  ///     <depth>2.1</depth>
+  ///     <seed>1</seed>
   ///   </wave>
   /// </wavefield>
   ///
@@ -173,7 +223,8 @@ namespace vrx
     /// \return The topic name.
     public: std::string Topic() const;
 
-    /// \brief The number of wave components (3 max if visualisation required).
+    /// \brief The number of wave components (3 max if visualisation required,
+    /// unless the shader takes component arrays, see WaveVisual).
     public: size_t Number() const;
 
     /// \brief The angle between the mean wave direction and the
@@ -300,6 +351,16 @@ namespace vrx
     public: double ComputeDepthSimply(const gz::math::Vector3d &_point,
                                       double _time,
                                       double _timeInit = 0);
+
+    /// \brief Elevation, slope and orbital velocity of the water surface from
+    /// linear wave theory. As in ComputeDepthSimply(), steepness is ignored.
+    /// \param[in] _point       The point (x, y) of interest.
+    /// \param[in] _time        The time of interest.
+    /// \param[in] _timeInit    The time at which the wavefield starts.
+    /// \return                 State of the water surface.
+    public: WaterSurface ComputeSurface(const gz::math::Vector3d &_point,
+                                        double _time,
+                                        double _timeInit = 0) const;
 
     /// \brief Compute the depth at a point directly
     /// (no sampling or interpolation).

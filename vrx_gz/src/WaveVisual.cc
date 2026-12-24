@@ -17,10 +17,12 @@
 
 #include <gz/msgs/param.pb.h>
 
+#include <algorithm>
 #include <chrono>
 #include <list>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <gz/common/Profiler.hh>
 #include <gz/plugin/Register.hh>
@@ -89,6 +91,16 @@ class vrx::WaveVisualPrivate
   /// \brief Indicate whether the shader params have been set or not
   public: bool paramsSet = false;
 
+  /// \brief Size of the component arrays in the vertex shader. 0 if the shader
+  /// takes three components as vectors instead.
+  public: size_t maxWaves = 0;
+
+  /// \brief Path of the bump map.
+  public: std::string bumpMapUri = "materials/textures/wave_normals.dds";
+
+  /// \brief Path of the cube map.
+  public: std::string cubeMapUri = "materials/textures/skybox_lowres.dds";
+
   /// \brief Shader param. Recale x and y components of normals.
   public: float rescale = 0.5f;
 
@@ -112,6 +124,16 @@ class vrx::WaveVisualPrivate
 
   /// \brief Transport node.
   public: transport::Node node;
+
+  /// \brief Pass the first three wave components as vectors.
+  /// \param[in] _params Parameters of the vertex shader.
+  public: void SetThreeComponents(rendering::ShaderParamsPtr _params);
+
+  /// \brief Pass all wave components, up to maxWaves, as arrays of vec4:
+  /// waveVector (wavenumber x, wavenumber y, angular frequency, phase) and
+  /// waveAmplitude (amplitude, 0, 0, 0).
+  /// \param[in] _params Parameters of the vertex shader.
+  public: void SetComponentArrays(rendering::ShaderParamsPtr _params);
 
   /// \brief All rendering operations must happen within this call
   public: void OnUpdate();
@@ -189,6 +211,11 @@ void WaveVisual::Configure(const sim::Entity &_entity,
   if (shaderElem->HasElement("parameters"))
   {
     sdf::ElementPtr paramElem = shaderElem->GetElement("parameters");
+    this->dataPtr->maxWaves = paramElem->Get<unsigned int>("maxWaves", 0).first;
+    this->dataPtr->bumpMapUri = paramElem->Get<std::string>(
+        "bumpMap", this->dataPtr->bumpMapUri).first;
+    this->dataPtr->cubeMapUri = paramElem->Get<std::string>(
+        "cubeMap", this->dataPtr->cubeMapUri).first;
     if (paramElem->HasElement("rescale"))
     {
       this->dataPtr->rescale = paramElem->GetElement("rescale")->Get<float>();
@@ -336,55 +363,10 @@ void WaveVisualPrivate::OnUpdate()
     (*vsParams)["bumpSpeed"].UpdateBuffer(bumpSpeedV);
 
     // wavefield parameters:
-    (*vsParams)["Nwaves"] = static_cast<int>(this->wavefield.Number());
-    float amplitudeV[3] = {
-        static_cast<float>(this->wavefield.Amplitude_V()[0]),
-        static_cast<float>(this->wavefield.Amplitude_V()[1]),
-        static_cast<float>(this->wavefield.Amplitude_V()[2])};
-    (*vsParams)["amplitude"].InitializeBuffer(3);
-    (*vsParams)["amplitude"].UpdateBuffer(amplitudeV);
-
-    float wavenumberV[3] = {
-        static_cast<float>(this->wavefield.Wavenumber_V()[0]),
-        static_cast<float>(this->wavefield.Wavenumber_V()[1]),
-        static_cast<float>(this->wavefield.Wavenumber_V()[2])};
-    (*vsParams)["wavenumber"].InitializeBuffer(3);
-    (*vsParams)["wavenumber"].UpdateBuffer(wavenumberV);
-
-    float omegaV[3] = {
-        static_cast<float>(this->wavefield.AngularFrequency_V()[0]),
-        static_cast<float>(this->wavefield.AngularFrequency_V()[1]),
-        static_cast<float>(this->wavefield.AngularFrequency_V()[2])};
-    (*vsParams)["omega"].InitializeBuffer(3);
-    (*vsParams)["omega"].UpdateBuffer(omegaV);
-
-    auto directions0 = this->wavefield.Direction_V()[0];
-    float dir0[2] = {
-        static_cast<float>(directions0.X()),
-        static_cast<float>(directions0.Y())};
-    (*vsParams)["dir0"].InitializeBuffer(2);
-    (*vsParams)["dir0"].UpdateBuffer(dir0);
-
-    auto directions1 = this->wavefield.Direction_V()[1];
-    float dir1[2] = {
-        static_cast<float>(directions1.X()),
-        static_cast<float>(directions1.Y())};
-    (*vsParams)["dir1"].InitializeBuffer(2);
-    (*vsParams)["dir1"].UpdateBuffer(dir1);
-
-    auto directions2 = this->wavefield.Direction_V()[2];
-    float dir2[2] = {
-        static_cast<float>(directions2.X()),
-        static_cast<float>(directions2.Y())};
-    (*vsParams)["dir2"].InitializeBuffer(2);
-    (*vsParams)["dir2"].UpdateBuffer(dir2);
-
-    float steepnessV[3] = {
-        static_cast<float>(this->wavefield.Steepness_V()[0]),
-        static_cast<float>(this->wavefield.Steepness_V()[1]),
-        static_cast<float>(this->wavefield.Steepness_V()[2])};
-    (*vsParams)["steepness"].InitializeBuffer(3);
-    (*vsParams)["steepness"].UpdateBuffer(steepnessV);
+    if (this->maxWaves > 0)
+      this->SetComponentArrays(vsParams);
+    else
+      this->SetThreeComponents(vsParams);
 
     float tau = this->wavefield.Tau();
     (*vsParams)["tau"] = tau;
@@ -418,16 +400,13 @@ void WaveVisualPrivate::OnUpdate()
     (*fsParams)["deepColor"].InitializeBuffer(4);
     (*fsParams)["deepColor"].UpdateBuffer(deepColorV);
 
-    // \todo(anyone) find a more generic way of getting path to the textures
-    // than using hard coded material paths
     std::string bumpMapPath = common::findFile(
-        sim::asFullPath("materials/textures/wave_normals.dds",
-        this->modelPath));
+        sim::asFullPath(this->bumpMapUri, this->modelPath));
     (*fsParams)["bumpMap"].SetTexture(bumpMapPath,
         rendering::ShaderParam::ParamType::PARAM_TEXTURE);
 
     std::string cubeMapPath = common::findFile(
-      sim::asFullPath("materials/textures/skybox_lowres.dds", this->modelPath));
+      sim::asFullPath(this->cubeMapUri, this->modelPath));
     (*fsParams)["cubeMap"].SetTexture(cubeMapPath,
         rendering::ShaderParam::ParamType::PARAM_TEXTURE_CUBE, 1u);
     this->paramsSet = true;
@@ -441,6 +420,86 @@ void WaveVisualPrivate::OnUpdate()
     params = this->material->VertexShaderParams();
     (*params)["t"] = floatValue;
   }
+}
+
+//////////////////////////////////////////////////
+void WaveVisualPrivate::SetThreeComponents(rendering::ShaderParamsPtr _params)
+{
+  (*_params)["Nwaves"] = static_cast<int>(this->wavefield.Number());
+  float amplitudeV[3] = {
+      static_cast<float>(this->wavefield.Amplitude_V()[0]),
+      static_cast<float>(this->wavefield.Amplitude_V()[1]),
+      static_cast<float>(this->wavefield.Amplitude_V()[2])};
+  (*_params)["amplitude"].InitializeBuffer(3);
+  (*_params)["amplitude"].UpdateBuffer(amplitudeV);
+
+  float wavenumberV[3] = {
+      static_cast<float>(this->wavefield.Wavenumber_V()[0]),
+      static_cast<float>(this->wavefield.Wavenumber_V()[1]),
+      static_cast<float>(this->wavefield.Wavenumber_V()[2])};
+  (*_params)["wavenumber"].InitializeBuffer(3);
+  (*_params)["wavenumber"].UpdateBuffer(wavenumberV);
+
+  float omegaV[3] = {
+      static_cast<float>(this->wavefield.AngularFrequency_V()[0]),
+      static_cast<float>(this->wavefield.AngularFrequency_V()[1]),
+      static_cast<float>(this->wavefield.AngularFrequency_V()[2])};
+  (*_params)["omega"].InitializeBuffer(3);
+  (*_params)["omega"].UpdateBuffer(omegaV);
+
+  auto directions0 = this->wavefield.Direction_V()[0];
+  float dir0[2] = {
+      static_cast<float>(directions0.X()),
+      static_cast<float>(directions0.Y())};
+  (*_params)["dir0"].InitializeBuffer(2);
+  (*_params)["dir0"].UpdateBuffer(dir0);
+
+  auto directions1 = this->wavefield.Direction_V()[1];
+  float dir1[2] = {
+      static_cast<float>(directions1.X()),
+      static_cast<float>(directions1.Y())};
+  (*_params)["dir1"].InitializeBuffer(2);
+  (*_params)["dir1"].UpdateBuffer(dir1);
+
+  auto directions2 = this->wavefield.Direction_V()[2];
+  float dir2[2] = {
+      static_cast<float>(directions2.X()),
+      static_cast<float>(directions2.Y())};
+  (*_params)["dir2"].InitializeBuffer(2);
+  (*_params)["dir2"].UpdateBuffer(dir2);
+
+  float steepnessV[3] = {
+      static_cast<float>(this->wavefield.Steepness_V()[0]),
+      static_cast<float>(this->wavefield.Steepness_V()[1]),
+      static_cast<float>(this->wavefield.Steepness_V()[2])};
+  (*_params)["steepness"].InitializeBuffer(3);
+  (*_params)["steepness"].UpdateBuffer(steepnessV);
+}
+
+//////////////////////////////////////////////////
+void WaveVisualPrivate::SetComponentArrays(rendering::ShaderParamsPtr _params)
+{
+  // The components are sorted by frequency: if there are too many, the
+  // shortest waves are left out.
+  const size_t count = std::min(this->wavefield.Number(), this->maxWaves);
+  std::vector<float> waveVector(4 * this->maxWaves, 0.0f);
+  std::vector<float> waveAmplitude(4 * this->maxWaves, 0.0f);
+  for (size_t i = 0; i < count; ++i)
+  {
+    const math::Vector2d k =
+      this->wavefield.Direction_V()[i] * this->wavefield.Wavenumber_V()[i];
+    waveVector[4 * i] = k.X();
+    waveVector[4 * i + 1] = k.Y();
+    waveVector[4 * i + 2] = this->wavefield.AngularFrequency_V()[i];
+    waveVector[4 * i + 3] = this->wavefield.Phase_V()[i];
+    waveAmplitude[4 * i] = this->wavefield.Amplitude_V()[i];
+  }
+
+  (*_params)["Nwaves"] = static_cast<int>(count);
+  (*_params)["waveVector"].InitializeBuffer(waveVector.size());
+  (*_params)["waveVector"].UpdateBuffer(waveVector.data());
+  (*_params)["waveAmplitude"].InitializeBuffer(waveAmplitude.size());
+  (*_params)["waveAmplitude"].UpdateBuffer(waveAmplitude.data());
 }
 
 //////////////////////////////////////////////////

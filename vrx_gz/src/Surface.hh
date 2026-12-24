@@ -47,6 +47,13 @@ namespace vrx
   /// * `<hull_radius>` is the radius of the vessel's hull [m].
   /// * `<fluid_level>` is the depth at which the fluid should be in the vehicle
   /// * `<fluid_density>` is the density of the fluid. Default value is 1000.
+  /// * `<max_submergence>` is the depth of a point below the water surface at
+  ///                       which its buoyancy stops growing [m]. Default value
+  ///                       is the hull radius, i.e. a half submerged hull.
+  /// * `<horizontal_wave_force>` adds the horizontal pressure force of the
+  ///                       waves: the buoyancy then acts along the normal of
+  ///                       the local water surface instead of vertically.
+  ///                       Default value is false.
   /// * `<points>` contains a collection of points where the forces generated
   ///              by this plugin will be applied. See the format of each point
   ///              next:

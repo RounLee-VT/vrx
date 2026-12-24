@@ -65,6 +65,32 @@ namespace vrx
   ///  * <nRR>   - Stability derivative, 2nd order, yaw component [kg/m^2]
   ///  * <nR>    - Stability derivative, 1st order, yaw component [kg/m]
   ///
+  /// ### Moving water
+  /// By default the water is at rest. With the parameters below, drag acts on
+  /// the velocity relative to the water: a rigid-body motion fitted to the
+  /// orbital velocity of the waves at points on the hull, plus a current.
+  ///
+  ///  * <wavefield> - The wavefield parameters. See `Wavefield.hh`.
+  ///  * <points>    - Points on the hull relative to the link, as in
+  ///     `Surface.hh`. Default: the link origin.
+  ///  * <fluid_level> - Height of the still water, for the published surface
+  ///     only [m]. Default: 0.
+  ///  * <current>   - Mean horizontal velocity of the current in the world
+  ///     frame, "x y" [m/s]. Default: 0 0.
+  ///  * <current_std> - Standard deviation of the current around its mean, per
+  ///     axis [m/s]. The variation is a first-order Gauss-Markov process [1].
+  ///     Default: 0.
+  ///  * <current_time_constant> - Correlation time of the variation [s].
+  ///     Default: 60.
+  ///  * <current_seed> - Seed of the variation. Default: 1.
+  ///  * <water_topic> - If set, the water motion used for the drag is
+  ///     published on three topics, in the world frame: <water_topic>/surface
+  ///     (Pose: position and tilt of the surface at the hull),
+  ///     <water_topic>/velocity (Twist: waves plus current) and
+  ///     <water_topic>/current (Twist).
+  ///  * <water_rate> - Rate of these topics in simulation time [Hz].
+  ///     Default: 50.
+  ///
   /// # Example
   /// <plugin
   ///   filename="libSimpleHydrodynamics.so"

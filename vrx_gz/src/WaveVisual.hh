@@ -34,6 +34,12 @@ namespace vrx
   /// <shader>
   ///   <vertex>   Path to wave vertex program
   ///   <fragment> Path to wave fragment program
+  ///   <parameters>
+  ///     <maxWaves> Size of the component arrays waveVector and waveAmplitude
+  ///                in the vertex program. Without it, the program receives
+  ///                three components as vectors.
+  ///     <bumpMap>  Path to the bump map
+  ///     <cubeMap>  Path to the cube map
   /// <wavefield>  Wavefield parameters - see Wavefield.hh
   ///
   class WaveVisual

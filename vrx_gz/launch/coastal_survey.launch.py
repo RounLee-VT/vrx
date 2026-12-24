@@ -59,7 +59,10 @@ def launch(context, *args, **kwargs):
         get_package_share_directory('wamv_gazebo'), 'urdf', 'wamv_survey.urdf.xacro')
     robot = Model('wamv', 'wam-v', pose)
     robot.set_urdf(urdf)
-    robot.lidar_bridge_input = 'sensors/lidars/lidar_wamv_sensor/points_instantaneous'
+    # lidar_sim publishes the time-sliced scan under the original name.
+    robot.topic_overrides = {
+        'sensors/lidars/lidar_wamv_sensor/points':
+            'sensors/lidars/lidar_wamv_sensor/points_instantaneous'}
 
     actions = []
     actions += vrx_gz.launch.simulation(world, headless, paused,
@@ -70,8 +73,16 @@ def launch(context, *args, **kwargs):
         actions.append(Node(
             package='ros_gz_bridge', executable='parameter_bridge',
             name='coastal_survey_bridge', output='screen',
-            arguments=['/model/wamv/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry'],
-            remappings=[('/model/wamv/odometry', '/wamv/ground_truth/odometry')]))
+            arguments=['/model/wamv/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+                       '/vrx/water/surface@geometry_msgs/msg/PoseStamped[gz.msgs.Pose',
+                       '/vrx/water/velocity@geometry_msgs/msg/TwistStamped[gz.msgs.Twist',
+                       '/vrx/water/current@geometry_msgs/msg/TwistStamped[gz.msgs.Twist',
+                       '/vrx/wind/velocity@geometry_msgs/msg/TwistStamped[gz.msgs.Twist'],
+            remappings=[('/model/wamv/odometry', '/wamv/ground_truth/odometry'),
+                        ('/vrx/water/surface', '/wamv/ground_truth/water_surface'),
+                        ('/vrx/water/velocity', '/wamv/ground_truth/water_velocity'),
+                        ('/vrx/water/current', '/wamv/ground_truth/current'),
+                        ('/vrx/wind/velocity', '/wamv/ground_truth/wind')]))
         actions.append(Node(
             package='tf2_ros', executable='static_transform_publisher',
             name='wamv_frame_join', output='log',

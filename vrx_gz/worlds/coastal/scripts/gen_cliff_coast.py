@@ -59,6 +59,10 @@ STACKS = [  # x, offshore distance from cliff line, base radius, height
 ]
 SLENDER = 1
 
+# Depth of the wavefield [m]: nearshore_depth() of epoch 0. The same in every
+# epoch, so that equal seeds give equal waves.
+WAVE_DEPTH = 2.7
+
 EPOCHS = {
     0: dict(label='Survey 1 baseline', notch_extra=0.0,
             rockfalls=[], talus=[], cave0_extra=0.0, cave0_h_extra=0.0,
@@ -484,7 +488,7 @@ def generate_epoch(e, ep, sea_state):
                                   collision('cliff', 'meshes/cliff_collision.obj')])))
 
     lat, lon, elev = ANCHOR
-    waves = tl.wave_params(sea_state, -math.pi / 2)
+    waves = tl.wave_params(sea_state, -math.pi / 2, WAVE_DEPTH)
     tl.write_world(os.path.join(WORLDS, f'{world}.sdf'), world, lat, lon, elev,
                    [tl.include(name, 'terrain')], waves,
                    camera_pose='40 230 55 0 0.32 -1.75',

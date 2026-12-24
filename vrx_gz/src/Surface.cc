@@ -15,6 +15,7 @@
  *
  */
 #include <gz/msgs/param.pb.h>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -55,6 +56,12 @@ class vrx::Surface::Implementation
 
   /// \brief Demi-hull radius [m].
   public: double hullRadius = 0.213;
+
+  /// \brief Depth at which the buoyancy of a point stops growing [m].
+  public: double maxSubmergence = 0.213;
+
+  /// \brief True to add the horizontal pressure force of the waves.
+  public: bool horizontalWaveForce = false;
 
   /// \brief Fluid height [m].
   public: double fluidLevel = 0;
@@ -158,6 +165,12 @@ void Surface::Configure(const sim::Entity &_entity,
     this->dataPtr->hullRadius = _sdf->Get<double>("hull_radius");
   }
 
+  this->dataPtr->maxSubmergence = std::min(_sdf->Get<double>(
+    "max_submergence", this->dataPtr->hullRadius).first,
+    2.0 * this->dataPtr->hullRadius);
+  this->dataPtr->horizontalWaveForce = _sdf->Get<bool>(
+    "horizontal_wave_force", this->dataPtr->horizontalWaveForce).first;
+
   if (_sdf->HasElement("fluid_level"))
   {
     this->dataPtr->fluidLevel = _sdf->Get<double>("fluid_level");
@@ -190,6 +203,10 @@ void Surface::Configure(const sim::Entity &_entity,
   gzdbg << "  <link_name>: " << linkName << std::endl;
   gzdbg << "  <vehicle_length>: " << this->dataPtr->hullLength << std::endl;
   gzdbg << "  <hull_radius>: " << this->dataPtr->hullRadius << std::endl;
+  gzdbg << "  <max_submergence>: " << this->dataPtr->maxSubmergence
+        << std::endl;
+  gzdbg << "  <horizontal_wave_force>: " << this->dataPtr->horizontalWaveForce
+        << std::endl;
   gzdbg << "  <fluid_level>: " << this->dataPtr->fluidLevel << std::endl;
   gzdbg << "  <fluid_density>: " << this->dataPtr->fluidDensity << std::endl;
   gzdbg << "  <points>:" << std::endl;
@@ -224,6 +241,13 @@ void Surface::PreUpdate(const sim::UpdateInfo &_info,
   const math::Vector3d kEuler = (*kPose).Rot().Euler();
   math::Quaternion vq(kEuler.X(), kEuler.Y(), kEuler.Z());
 
+  // AddWorldForce() takes the point relative to the center of mass.
+  const auto kInertialPose = this->dataPtr->link.WorldInertialPose(_ecm);
+  if (!kInertialPose)
+    return;
+  const math::Vector3d kCenterOfMass =
+    vq.RotateVectorReverse(kInertialPose->Pos() - kPose->Pos());
+
   std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
 
   for (auto const &bpnt : this->dataPtr->points)
@@ -241,24 +265,33 @@ void Surface::PreUpdate(const sim::UpdateInfo &_info,
 
     // Compute the depth at the grid point.
     double simTime = std::chrono::duration<double>(_info.simTime).count();
-    double depth = this->dataPtr->wavefield.ComputeDepthSimply(point, simTime);
+    const WaterSurface kSurface =
+      this->dataPtr->wavefield.ComputeSurface(point, simTime);
+    double depth = kSurface.elevation;
 
     // Total z location of boat grid point relative to fluid surface.
     double deltaZ = (this->dataPtr->fluidLevel + depth) - kDdz;
     // Enforce only upward buoy force
     deltaZ = std::max(deltaZ, 0.0);
-    deltaZ = std::min(deltaZ, this->dataPtr->hullRadius);
+    deltaZ = std::min(deltaZ, this->dataPtr->maxSubmergence);
 
     const float kBuoyForce =
       this->CircleSegment(this->dataPtr->hullRadius, deltaZ) *
         this->dataPtr->hullLength / this->dataPtr->points.size() *
           -this->dataPtr->gravity.Z() * this->dataPtr->fluidDensity;
 
+    math::Vector3d force(0, 0, kBuoyForce);
+    if (this->dataPtr->horizontalWaveForce)
+    {
+      // The pressure gradient of a long wave is that of hydrostatic pressure
+      // below its sloping surface.
+      force.X() = -kBuoyForce * kSurface.slope.X();
+      force.Y() = -kBuoyForce * kSurface.slope.Y();
+    }
+
     // Apply force at the point.
     // Position is in the link frame and force is in world frame.
-    this->dataPtr->link.AddWorldForce(_ecm,
-      math::Vector3d(0, 0, kBuoyForce),
-      bpnt);
+    this->dataPtr->link.AddWorldForce(_ecm, force, bpnt - kCenterOfMass);
 
     // Debug output:
     // gzdbg << bpnt.X() << "," << bpnt.Y() << "," << bpnt.Z() << std::endl;

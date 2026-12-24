@@ -18,9 +18,12 @@
 #include <gz/msgs/any.pb.h>
 #include <gz/msgs/param.pb.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <random>
 #include <string>
+#include <vector>
 
 #include <Eigen/Dense>
 #include <gz/common/Console.hh>
@@ -63,7 +66,12 @@ class vrx::WavefieldPrivate
     wavelength(2 * M_PI / this->DeepWaterDispersionToWavenumber(2.0 * M_PI)),
     wavenumber(this->DeepWaterDispersionToWavenumber(2.0 * M_PI)),
     tau(2.0),
-    gain(1.0)
+    gain(1.0),
+    significantHeight(0.0),
+    gamma(3.3),
+    depth(0.0),
+    spreading(4.0),
+    seed(1)
   {
   }
 
@@ -76,6 +84,9 @@ class vrx::WavefieldPrivate
   /// \brief Recalculate for Pierson-Moskowitz spectrum sampling model.
   public: void RecalculatePms();
 
+  /// \brief Recalculate for an irregular sea with a JONSWAP/TMA spectrum.
+  public: void RecalculateJonswap();
+
   /// \brief Recalculate all derived quantities from inputs.
   public: void Recalculate();
 
@@ -84,6 +95,9 @@ class vrx::WavefieldPrivate
 
   /// \brief Helper function.
   public: double DeepWaterDispersionToWavenumber(double _omega) const;
+
+  /// \brief Wavenumber in water of the given depth (deep if depth <= 0).
+  public: double DispersionToWavenumber(double _omega) const;
 
   /// \brief Pierson-Moskowitz wave spectrum.
   public: double Pm(double _omega, double _omegaP) const;
@@ -94,7 +108,7 @@ class vrx::WavefieldPrivate
   /// \brief The number of grid cells in the wavefield.
   public: math::Vector2d cellCount;
 
-  /// \brief Name of wavefield model to use - must be "PMS" or "CWR"
+  /// \brief Name of wavefield model to use - "PMS", "CWR" or "JONSWAP"
   public: std::string model;
 
   /// \brief The number of component waves.
@@ -115,7 +129,7 @@ class vrx::WavefieldPrivate
   /// \brief The mean wave period [s]
   public: double period;
 
-  /// \brief The mean wave phase (not currently enabled).
+  /// \brief The mean wave phase (PMS and CWR).
   public: double phase;
 
   /// \brief The mean wave direction.
@@ -126,6 +140,21 @@ class vrx::WavefieldPrivate
 
   /// \brief The multiplier applied to PM spectra
   public: double gain;
+
+  /// \brief Significant wave height [m] (JONSWAP).
+  public: double significantHeight;
+
+  /// \brief Peak enhancement factor (JONSWAP).
+  public: double gamma;
+
+  /// \brief Water depth [m], 0 for deep water (JONSWAP).
+  public: double depth;
+
+  /// \brief Exponent of the cos^n directional spreading (JONSWAP).
+  public: double spreading;
+
+  /// \brief Seed of the random component draw (JONSWAP).
+  public: unsigned int seed;
 
   /// \brief The mean wave angular frequency (derived).
   public: double angularFrequency;
@@ -276,22 +305,115 @@ void WavefieldPrivate::RecalculatePms()
   }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+void WavefieldPrivate::RecalculateJonswap()
+{
+  // Derived mean values
+  const double omegaP = 2.0 * M_PI / this->period;
+  this->angularFrequency = omegaP;
+  this->wavenumber = this->DispersionToWavenumber(omegaP);
+  this->wavelength = 2.0 * M_PI / this->wavenumber;
+
+  // Update components
+  this->angularFrequencies.clear();
+  this->amplitudes.clear();
+  this->phases.clear();
+  this->wavenumbers.clear();
+  this->steepnesses.clear();
+  this->directions.clear();
+
+  // Cumulative energy of the spectral shape. Its level does not matter, the
+  // amplitudes follow from Hs. About 0.5 % of the energy is beyond 4 omegaP.
+  const int kSteps = 2000;
+  const double kStep = 3.5 * omegaP / kSteps;
+  std::vector<double> omegas(kSteps + 1);
+  std::vector<double> energy(kSteps + 1, 0.0);
+  double previous = 0.0;
+  for (int i = 0; i <= kSteps; ++i)
+  {
+    const double omega = 0.5 * omegaP + i * kStep;
+    const double sigma = omega <= omegaP ? 0.07 : 0.09;
+    const double peak = std::exp(
+      -0.5 * std::pow((omega - omegaP) / (sigma * omegaP), 2.0));
+    double density = this->Pm(omega, omegaP) * std::pow(this->gamma, peak);
+    if (this->depth > 0.0)
+    {
+      // Depth dependence of the TMA spectrum (Kitaigorodskii).
+      const double kd = this->DispersionToWavenumber(omega) * this->depth;
+      density *= std::pow(std::tanh(kd), 2.0) /
+        (1.0 + 2.0 * kd / std::sinh(2.0 * kd));
+    }
+    omegas[i] = omega;
+    if (i > 0)
+      energy[i] = energy[i - 1] + 0.5 * (density + previous) * kStep;
+    previous = density;
+  }
+
+  // Uniform numbers in [0, 1). The output of the standard distributions is
+  // implementation defined, the output of the generator is not.
+  std::mt19937 generator(this->seed);
+  auto uniform = [&generator]() { return generator() / 4294967296.0; };
+
+  // One component at a random frequency in each of N bins of equal energy.
+  const double a = this->significantHeight / 4.0 * std::sqrt(2.0 / this->number);
+  for (size_t i = 0; i < this->number; ++i)
+  {
+    const double target = energy.back() * (i + uniform()) / this->number;
+    const size_t j = std::clamp<size_t>(
+      std::upper_bound(energy.begin(), energy.end(), target) - energy.begin(),
+      1, kSteps);
+    const double omega = omegas[j - 1] + kStep *
+      (target - energy[j - 1]) / (energy[j] - energy[j - 1]);
+    const double k = this->DispersionToWavenumber(omega);
+    const double phi = 2.0 * M_PI * uniform();
+
+    // Draw from cos^n between +-90 deg by rejection.
+    double theta = 0.0;
+    if (this->spreading >= 0.0)
+    {
+      do
+      {
+        theta = M_PI * (uniform() - 0.5);
+      }
+      while (uniform() > std::pow(std::cos(theta), this->spreading));
+    }
+    theta += this->direction;
+
+    this->amplitudes.push_back(a);
+    this->angularFrequencies.push_back(omega);
+    this->phases.push_back(phi);
+    this->steepnesses.push_back(0.0);
+    this->wavenumbers.push_back(k);
+    this->directions.push_back({std::cos(theta), std::sin(theta)});
+  }
+}
+
 /////////////////////////////////////////////////
 void WavefieldPrivate::Recalculate()
 {
   if (!this->model.compare("PMS"))
   {
+    if (this->number > 3)
+    {
+      gzwarn << "The PMS wavefield model has 3 components at most, not "
+             << this->number << "." << std::endl;
+      this->number = 3;
+    }
     this->RecalculatePms();
   }
   else if (!this->model.compare("CWR"))
   {
     this->RecalculateCwr();
   }
+  else if (!this->model.compare("JONSWAP"))
+  {
+    this->RecalculateJonswap();
+  }
   else
   {
     gzwarn << "Wavefield model specified as <" << this->model
-           << "> which is not one of the two supported wavefield models: "
-           << "PMS or CWR!!!" << std::endl;
+           << "> which is not one of the supported wavefield models: "
+           << "PMS, CWR or JONSWAP!!!" << std::endl;
   }
 }
 
@@ -309,6 +431,24 @@ double WavefieldPrivate::DeepWaterDispersionToWavenumber(double _omega)
 {
   const double g = std::fabs(-9.8);
   return _omega * _omega / g;
+}
+
+/////////////////////////////////////////////////
+double WavefieldPrivate::DispersionToWavenumber(double _omega) const
+{
+  const double deep = this->DeepWaterDispersionToWavenumber(_omega);
+  if (this->depth <= 0.0)
+    return deep;
+
+  // Solve omega^2 = g k tanh(k d) for x = k d with Newton's method.
+  const double y = deep * this->depth;
+  double x = y / std::sqrt(std::tanh(y));
+  for (int i = 0; i < 10; ++i)
+  {
+    const double t = std::tanh(x);
+    x -= (x * t - y) / (t + x * (1.0 - t * t));
+  }
+  return x / this->depth;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -396,6 +536,24 @@ void WavefieldPrivate::FillParameters()
   tauValue.set_type(gz::msgs::Any_ValueType::Any_ValueType_DOUBLE);
   tauValue.set_double_value(this->tau);
   (*params)["tau"] = tauValue;
+
+  // JONSWAP parameters
+  auto setDouble = [params](const std::string &_name, double _value)
+  {
+    gz::msgs::Any value;
+    value.set_type(gz::msgs::Any_ValueType::Any_ValueType_DOUBLE);
+    value.set_double_value(_value);
+    (*params)[_name] = value;
+  };
+  setDouble("significant_height", this->significantHeight);
+  setDouble("gamma", this->gamma);
+  setDouble("depth", this->depth);
+  setDouble("spreading", this->spreading);
+
+  gz::msgs::Any seedValue;
+  seedValue.set_type(gz::msgs::Any_ValueType::Any_ValueType_INT32);
+  seedValue.set_int_value(this->seed);
+  (*params)["seed"] = seedValue;
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -445,8 +603,22 @@ void Wavefield::Load(const std::shared_ptr<const sdf::Element> &_sdf)
       sdfWave->Get<double>("steepness", this->data->steepness).first;
     this->data->tau = sdfWave->Get<double>("tau", this->data->tau).first;
     this->data->gain = sdfWave->Get<double>("gain", this->data->gain).first;
+    this->data->significantHeight = sdfWave->Get<double>(
+      "significant_height", this->data->significantHeight).first;
+    this->data->gamma = sdfWave->Get<double>("gamma", this->data->gamma).first;
+    this->data->depth = sdfWave->Get<double>("depth", this->data->depth).first;
+    this->data->spreading =
+      sdfWave->Get<double>("spreading", this->data->spreading).first;
+    this->data->seed =
+      sdfWave->Get<unsigned int>("seed", this->data->seed).first;
 
     this->data->Recalculate();
+  }
+  else
+  {
+    // The parameters come with a message. Until then there are no waves.
+    std::fill(this->data->amplitudes.begin(), this->data->amplitudes.end(),
+      0.0);
   }
 
   this->data->FillParameters();
@@ -512,6 +684,27 @@ void Wavefield::Load(const msgs::Param &_msg)
   if (params.count("tau") > 0)
   {
     this->data->tau = params["tau"].double_value();
+  }
+  if (params.count("significant_height") > 0)
+  {
+    this->data->significantHeight =
+      params["significant_height"].double_value();
+  }
+  if (params.count("gamma") > 0)
+  {
+    this->data->gamma = params["gamma"].double_value();
+  }
+  if (params.count("depth") > 0)
+  {
+    this->data->depth = params["depth"].double_value();
+  }
+  if (params.count("spreading") > 0)
+  {
+    this->data->spreading = params["spreading"].double_value();
+  }
+  if (params.count("seed") > 0)
+  {
+    this->data->seed = params["seed"].int_value();
   }
 
   this->data->FillParameters();
@@ -727,6 +920,11 @@ void Wavefield::DebugPrint() const
   gzmsg << "direction:  " << this->data->direction << std::endl;
   gzmsg << "tau:  " << this->data->tau << std::endl;
   gzmsg << "gain:  " << this->data->gain << std::endl;
+  gzmsg << "significant height: " << this->data->significantHeight << std::endl;
+  gzmsg << "gamma:      " << this->data->gamma << std::endl;
+  gzmsg << "depth:      " << this->data->depth << std::endl;
+  gzmsg << "spreading:  " << this->data->spreading << std::endl;
+  gzmsg << "seed:       " << this->data->seed << std::endl;
   gzmsg << "Derived Parameters:" << std::endl;
   gzmsg << "amplitudes:  " << this->data->amplitudes << std::endl;
   gzmsg << "wavenumbers: " << this->data->wavenumbers << std::endl;
@@ -760,13 +958,45 @@ double Wavefield::ComputeDepthSimply(const math::Vector3d &_point,
     double dy =  this->Direction_V()[i].Y();
     double dot = _point.X() * dx + _point.Y() * dy;
     double omega = this->AngularFrequency_V()[i];
-    double theta = k * dot - omega * _time;
+    double theta = k * dot - omega * _time + this->Phase_V()[i];
     double c = cos(theta);
     h += a*c;
   }
 
   // Exponentially grow the waves
   return h * (1 - exp(-1.0 * (_time - _timeInit) / this->Tau()));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+WaterSurface Wavefield::ComputeSurface(const math::Vector3d &_point,
+  double _time, double _timeInit) const
+{
+  const double g = 9.8;
+  WaterSurface surface;
+  for (std::size_t i = 0; i < this->Number(); ++i)
+  {
+    const double k = this->Wavenumber_V()[i];
+    const double omega = this->AngularFrequency_V()[i];
+    const math::Vector2d &dir = this->Direction_V()[i];
+    const double theta = k * (_point.X() * dir.X() + _point.Y() * dir.Y()) -
+      omega * _time + this->Phase_V()[i];
+    const double c = this->Amplitude_V()[i] * std::cos(theta);
+    const double s = this->Amplitude_V()[i] * std::sin(theta);
+
+    surface.elevation += c;
+    surface.slope -= dir * (k * s);
+    // g k / omega = omega / tanh(k d), at any depth.
+    const math::Vector2d horizontal = dir * (g * k / omega * c);
+    surface.velocity +=
+      math::Vector3d(horizontal.X(), horizontal.Y(), omega * s);
+  }
+
+  // Exponentially grow the waves
+  const double ramp = 1 - std::exp(-(_time - _timeInit) / this->Tau());
+  surface.elevation *= ramp;
+  surface.slope *= ramp;
+  surface.velocity *= ramp;
+  return surface;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -815,7 +1045,7 @@ double Wavefield::ComputeDepthDirectly(const math::Vector3d &_point,
       const double a = wp.a[i];
       const double k = wp.k[i];
       const double dot = x.x() * dx + x.y() * dy;
-      const double theta = k * dot - wp.omega[i] * t;
+      const double theta = k * dot - wp.omega[i] * t + wp.phi[i];
       const double s = std::sin(theta);
       const double c = std::cos(theta);
       const double qakc = q * a * k * c;

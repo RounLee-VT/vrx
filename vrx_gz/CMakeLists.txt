@@ -196,6 +196,14 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME})
 
 #============================================================================
+# Tests
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_wavefield tests/test_wavefield.cc)
+  target_link_libraries(test_wavefield Waves)
+endif()
+
+#============================================================================
 # Resources
 install(DIRECTORY
   config

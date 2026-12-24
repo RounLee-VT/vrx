@@ -298,7 +298,7 @@ def generate_lake(args):
                                          size=[1, 1, 2], bed_z=zb),
                                   (1, 1, 2), '0.95 0.1 0.1 1'))
 
-    waves = tl.wave_params('calm', 0.0)
+    waves = tl.wave_params('calm', 0.0, tl.nearshore_depth(Z, g['dx']))
     includes = [tl.include(name, 'terrain')] + snippets
     lat, lon, elev = CLAYTOR_LAKE
     tl.write_world(os.path.join(WORLDS, 'claytor_lake_calm.sdf'),
@@ -319,6 +319,10 @@ def generate_lake(args):
 # ===========================================================================
 # 2. NBS surf zone, repeat epochs
 # ===========================================================================
+
+# Depth of the wavefield [m]: nearshore_depth() of epoch 0. The same in every
+# epoch, so that equal seeds give equal waves.
+NBS_WAVE_DEPTH = 2.1
 
 NBS_EPOCHS = {
     0: dict(label='Survey 1 (Oct 2026) baseline',
@@ -477,7 +481,7 @@ def shoreline_positions(Z, g, masks):
 def generate_nbs(args):
     g = NBS_GRID
     lat, lon, elev = HAMPTON_ROADS
-    waves = tl.wave_params(args.sea_state, -math.pi / 2)   # travelling south
+    waves = tl.wave_params(args.sea_state, -math.pi / 2, NBS_WAVE_DEPTH)   # to the south
     Zs, shore = {}, {}
     for e, ep in NBS_EPOCHS.items():
         world = f'nbs_surf_epoch{e}'

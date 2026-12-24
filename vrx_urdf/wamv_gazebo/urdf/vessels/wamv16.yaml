@@ -1,0 +1,24 @@
+# Survey vessel: WAM-V 16 with the hull and drag parameters of VRX
+# (dynamics/wamv_gazebo_dynamics_plugin.xacro).
+# Positions are in base_link: x forward, y port, z up, z = 0 at the keel.
+
+hull:                 # two identical demihulls
+  length: 4.9         # [m]
+  radius: 0.213       # [m]
+  x: -0.4             # middle of the demihulls [m]
+  y: 1.03             # half the distance between them [m]
+  strips: 10          # buoyancy points per demihull
+
+drag:                 # linear [N s/m, N m s] and quadratic, relative to the water
+  xU: 100.0
+  xUU: 150.0
+  yV: 100.0
+  yVV: 100.0
+  zW: 500.0
+  zWW: 0.0
+  kP: 300.0
+  kPP: 600.0
+  mQ: 900.0
+  mQQ: 900.0
+  nR: 800.0
+  nRR: 800.0
