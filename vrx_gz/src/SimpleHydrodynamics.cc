@@ -501,10 +501,11 @@ void SimpleHydrodynamics::PreUpdate(
   // Added Mass.
   const Eigen::VectorXd kAmassVec = -1.0 * this->dataPtr->Ma * stateDot;
 
-  // Coriolis - added mass components.
+  // Coriolis - added mass components. These forces do no work, so the matrix
+  // is skew-symmetric.
   Cmat(0, 5) = this->dataPtr->paramYdotV * localLinearVel.Y();
-  Cmat(1, 5) = this->dataPtr->paramXdotU * localLinearVel.X();
-  Cmat(5, 0) = this->dataPtr->paramYdotV * localLinearVel.Y();
+  Cmat(1, 5) = -this->dataPtr->paramXdotU * localLinearVel.X();
+  Cmat(5, 0) = -this->dataPtr->paramYdotV * localLinearVel.Y();
   Cmat(5, 1) = this->dataPtr->paramXdotU * localLinearVel.X();
   const Eigen::VectorXd kCmat = Cmat * state;
 
