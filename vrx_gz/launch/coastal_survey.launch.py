@@ -44,7 +44,8 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
+from launch.actions import (DeclareLaunchArgument, LogInfo, OpaqueFunction,
+                            SetEnvironmentVariable)
 from launch.logging import launch_config
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -115,6 +116,11 @@ def launch(context, *args, **kwargs):
         'sensors/gps/gps/fix': 'ground_truth/gps/fix'}
 
     actions = [LogInfo(msg=f"Survey conditions: {os.path.join(log_dir, 'survey.yaml')}")]
+    if 'GZ_IP' not in os.environ:
+        # Gazebo announces its topics on every network interface. With several
+        # of them (docker) the UDP buffers overflow and a bridge can miss its
+        # topic for good, typically /clock. Set GZ_IP to connect other computers.
+        actions.append(SetEnvironmentVariable('GZ_IP', '127.0.0.1'))
     actions += vrx_gz.launch.simulation(os.path.join(log_dir, world), headless, paused,
                                         f"--seed {seed} {cfg('extra_gz_args')}")
     actions += vrx_gz.launch.spawn(sim_mode, world, [robot], 'wamv')
