@@ -4,8 +4,8 @@ import signal
 
 import numpy as np
 import rclpy
-from rclpy.executors import ExternalShutdownException
-from rclpy.impl.implementation_singleton import rclpy_implementation
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 import tf2_ros
 
@@ -87,18 +87,24 @@ class TransformReader:
 
 
 def run_node(node_class):
-    """Create a node and spin it until it is stopped."""
-    rclpy.init()
+    """Create a node and spin it until it is stopped.
+
+    A signal is only noted, and the node stops after the current callback. The
+    usual KeyboardInterrupt can arrive anywhere, even while rclpy converts a
+    message, and a second time during the clean-up: Ctrl+C reaches a node from
+    the terminal and from ros2 launch.
+    """
+    signals = []
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda number, frame: signals.append(number))
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = node_class()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    except rclpy_implementation.RCLError:
-        if rclpy.ok():      # else: stopped just before waiting for messages
-            raise
-    # Ctrl+C arrives twice, from the terminal and from ros2 launch. The second
-    # one must not interrupt the clean-up.
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    while not signals:
+        executor.spin_once(timeout_sec=0.5)    # without messages look twice per second
+    # At its end Python restores the default action, which would kill the process.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    executor.shutdown()
     node.destroy_node()
-    rclpy.try_shutdown()
+    rclpy.shutdown()
