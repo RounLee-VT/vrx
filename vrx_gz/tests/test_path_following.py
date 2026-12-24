@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import yaml
 
-from vrx_gz.path_following import (Leg, PathFollower, PositionFilter, connect, plan_survey,
-                                   read_lines)
+from vrx_gz.path_following import (Leg, PathFollower, PositionFilter, connect, plan_legs,
+                                   plan_survey, read_lines)
 
 VESSELS = os.path.join(get_package_share_directory('wamv_gazebo'), 'urdf', 'vessels')
 MASS = {'wamv16': (283.0, 700.0), 'blueboat': (26.4, 4.86)}     # mass, yaw inertia
@@ -25,14 +25,19 @@ def load(name):
 
 
 def simulate(vessel, mass, follower, position, heading, current=(0.0, 0.0), moment=0.0,
-             limit=2000.0, dt=0.05):
-    """Drive a vessel in the plane until the path is finished; returns t, position, leg name."""
+             limit=2000.0, dt=0.05, measure=None):
+    """Drive a vessel in the plane until the path is finished; returns t, position, leg name.
+
+    measure(t, position, velocity, heading) returns the position and velocity used
+    for steering, by default the true ones.
+    """
     d, arm = vessel['drag'], vessel['thrusters']['left'][1]
     position, current = np.array(position, float), np.array(current)
     velocity, rate, t = current.copy(), 0.0, 0.0
     log = []
     while not follower.finished and t < limit:
-        left, right = follower.step(t, position, heading, velocity, rate)
+        seen = measure(t, position, velocity, heading) if measure else (position, velocity)
+        left, right = follower.step(t, seen[0], heading, seen[1], rate)
         assert max(abs(left), abs(right)) <= vessel['thrusters']['max_thrust'] + 1e-9
         axes = np.array([[math.cos(heading), math.sin(heading)],
                          [-math.sin(heading), math.cos(heading)]])
@@ -95,6 +100,71 @@ def test_read_lines_selects_and_shifts(tmp_path):
     assert np.allclose(legs[1].start, (0, 1.5))
     with pytest.raises(ValueError):
         read_lines(path, '3')
+
+
+def distance_to(path, position):
+    """Shortest distance between a position and a polyline."""
+    return min(leg('', a, b).distance(position) for a, b in zip(path[:-1], path[1:]))
+
+
+def test_plan_begins_next_to_the_vessel():
+    points = [(x, 0) for x in range(0, 50, 2)]
+    legs = plan_legs(points, (7.0, 0.5))
+    assert np.allclose(legs[0].start, (6, 0)) and np.allclose(legs[-1].end, (48, 0))
+    # The way back passes the vessel too, but it comes later.
+    there_and_back = plan_legs([(0, 0), (30, 0), (30, 1), (0, 1)], (5.0, 0.8))
+    assert len(there_and_back) == 3
+    far = plan_legs(points, (0.0, 20.0))
+    assert np.allclose(far[0].start, (0, 20)) and np.allclose(far[0].end, (0, 0))
+    goal = plan_legs([(10, 10), (10, 10)], (0.0, 0.0))
+    assert len(goal) == 1 and np.allclose(goal[0].end, (10, 10))
+
+
+@pytest.mark.parametrize('name', sorted(MASS))
+def test_new_plan_every_second(name):
+    """Curve of short legs. Every plan begins where the vessel was one second before."""
+    angles = np.arange(0.0, math.pi, 0.5 / 15.0)
+    path = np.concatenate([
+        np.stack([np.arange(-30.0, 0.0, 0.5), np.zeros(60)], axis=1),
+        np.stack([15.0 * np.sin(angles), 15.0 * (1.0 - np.cos(angles))], axis=1)])
+    follower = PathFollower(plan_legs(path, path[0]), 1.0, load(name))
+    track = []
+
+    def measure(t, position, velocity, heading):
+        track.append(position)
+        if len(track) % 20 == 0:
+            before = track[-20]
+            first = np.argmin(np.hypot(*(path - before).T))
+            follower.follow(plan_legs(path[min(first, len(path) - 2):], position))
+        return position, velocity
+
+    log = simulate(load(name), MASS[name], follower, path[0], 0.0, (0.0, 0.2), measure=measure,
+                   limit=100.0)
+    assert log[-1][0] < 90.0        # 77 m at 1 m/s
+    assert max(distance_to(path, (x, y)) for t, x, y, _ in log if t > 15.0) < 1.5
+
+
+@pytest.mark.parametrize('name', sorted(MASS))
+def test_dead_reckoning_during_an_outage(name):
+    """One minute without a position, with a change of the line in it."""
+    lines = [leg('line 0', (0, 0), (60, 0)), leg('line 1', (0, 25), (60, 25))]
+    follower = PathFollower(plan_survey(lines, (0, 0)), 1.5, load(name), (0.1, 0.2))
+    position_filter = PositionFilter()
+    errors = []
+
+    def measure(t, position, velocity, heading):
+        if not 20.0 < t < 80.0:
+            position_filter.update(t, position, 0.02)
+        else:
+            position_filter.coast(t, follower.expected_velocity(heading))
+        estimate = position_filter.predict(t)
+        errors.append(np.hypot(*(estimate[0] - position)))
+        return estimate
+
+    simulate(load(name), MASS[name], follower, (0, 0), 0.0, (0.1, 0.2), measure=measure,
+             limit=200.0)
+    assert max(errors) < 3.0
+    assert errors[-1] < 0.1
 
 
 def test_position_filter_finds_the_velocity():

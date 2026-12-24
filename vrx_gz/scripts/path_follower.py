@@ -2,16 +2,19 @@
 """Drive the vessel along survey lines or along a path from a planner.
 
 The lines come from a file in config/ (*_survey_transects.yaml). A
-nav_msgs/Path in the world frame on /wamv/survey/plan replaces them at any time.
+nav_msgs/Path in the world frame on /wamv/survey/plan replaces them at any time,
+also many times in a row: the vessel goes on with the part of the path next to it.
 
 Parameter `pose`, where the position for steering comes from:
   ground_truth   exact pose and velocity of the simulation
-  gnss           /wamv/sensors/gps/gps/fix with the heading of the IMU, which has no error
+  gnss           /wamv/sensors/gps/gps/fix with the heading of the IMU
   <topic>        nav_msgs/Odometry of base_link in the world frame, e.g. from SLAM; the
                  velocity is estimated from the positions, the yaw rate is that of the IMU
+When gnss or the topic gives no position for 2 s, the vessel goes on by dead
+reckoning with its heading, its thrust and the drift estimated before.
 
 Outputs: /wamv/thrusters/{left,right}/thrust [N], /wamv/survey/leg (name of the
-leg: 'line <id>', 'transfer', 'plan <i>', 'finished' or 'capsized'), /wamv/survey/path and
+leg: 'line <id>', 'transfer', 'plan', 'finished' or 'capsized'), /wamv/survey/path and
 /wamv/survey/cross_track_error [m] (to the left of the leg, from the pose used
 for steering). After the last leg the thrust is zero. The vessel waits a few
 seconds before it starts, which algorithms may need for their initialization.
@@ -30,10 +33,12 @@ from std_msgs.msg import Float64, String
 import yaml
 
 from vrx_gz.geodesy import to_world
-from vrx_gz.path_following import Leg, PathFollower, PositionFilter, plan_survey, read_lines
+from vrx_gz.path_following import (PathFollower, PositionFilter, plan_legs, plan_survey,
+                                   read_lines)
 from vrx_gz.ros_helpers import quat_to_matrix, run_node, seconds
 
 ODOMETRY_SIGMA = 0.05       # assumed error of a position from an odometry topic [m]
+OUTAGE = 2.0                # time without a position after which dead reckoning begins [s]
 
 
 class PathFollowerNode(Node):
@@ -55,14 +60,7 @@ class PathFollowerNode(Node):
             self.vessel = yaml.safe_load(f)
         self.lines = read_lines(g('transects'), g('lines'), g('line_offset')) \
             if g('transects') else []
-        self.follower = None
-        self.first = None               # time and position at the beginning
-        self.leg_name = None
-        self.filter = PositionFilter()
-        self.truth = None               # position, heading, velocity, yaw rate
-        self.rotation = None            # vessel to world, 3 x 3
-        self.yaw_rate = None
-        self.capsized = False
+        self.restart()
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.thrust_pubs = [self.create_publisher(Float64, f'/wamv/thrusters/{side}/thrust', 1)
@@ -82,6 +80,18 @@ class PathFollowerNode(Node):
         self.create_timer(1.0 / g('rate_hz'), self.step)
         self.get_logger().info(
             f"{len(self.lines)} survey lines, {g('speed')} m/s, position from {g('pose')}")
+
+    def restart(self):
+        """Forget everything about the vessel, also after a reset of the simulation."""
+        self.t = 0.0                    # time of the last step [s]
+        self.follower = None
+        self.first = None               # time and position at the beginning
+        self.leg_name = None
+        self.filter = PositionFilter()
+        self.truth = None               # position, heading, velocity, yaw rate
+        self.rotation = None            # vessel to world, 3 x 3
+        self.yaw_rate = None
+        self.capsized = False
 
     # Pose sources ---------------------------------------------------------
 
@@ -119,14 +129,24 @@ class PathFollowerNode(Node):
             return self.truth
         if self.rotation is None or self.yaw_rate is None or self.filter.t is None:
             return None
-        position, velocity = self.filter.predict(t)
         heading = math.atan2(self.rotation[1, 0], self.rotation[0, 0])
+        if self.follower and t - self.filter.measured > OUTAGE:
+            self.filter.coast(t, self.follower.expected_velocity(heading))
+        position, velocity = self.filter.predict(t)
         return position, heading, velocity, self.yaw_rate
 
     # Path and control -----------------------------------------------------
 
-    def start(self, legs, drift):
-        self.follower = PathFollower(legs, self.g('speed'), self.vessel, drift)
+    def follow(self, legs, position):
+        """Begin to follow the legs, or replace the current ones."""
+        if self.follower is None or self.follower.finished:
+            self.get_logger().info(
+                f'{len(legs)} legs, {sum(leg.length for leg in legs):.0f} m')
+        if self.follower is None:
+            self.follower = PathFollower(legs, self.g('speed'), self.vessel,
+                                         self.mean_velocity(position))
+        else:
+            self.follower.follow(legs)
         path = Path()
         path.header.frame_id = 'world'
         path.header.stamp = self.get_clock().now().to_msg()
@@ -136,20 +156,18 @@ class PathFollowerNode(Node):
             pose.pose.orientation.w = 1.0
             path.poses.append(pose)
         self.path_pub.publish(path)
-        self.get_logger().info(
-            f'{len(legs)} legs, {sum(leg.length for leg in legs):.0f} m')
 
     def on_plan(self, msg):
         state = self.state(self.now())
-        if state is None or not msg.poses:
-            self.get_logger().warn('plan ignored: ' + (
-                'it is empty' if state else 'no position of the vessel yet'))
+        problem = ('no position of the vessel yet' if state is None else
+                   'it is empty' if not msg.poses else
+                   f"its frame is '{msg.header.frame_id}', not 'world'"
+                   if msg.header.frame_id not in ('', 'world') else '')
+        if problem:
+            self.get_logger().warn(f'plan ignored: {problem}')
             return
-        points = [state[0]] + [np.array([p.pose.position.x, p.pose.position.y])
-                               for p in msg.poses]
-        self.start([Leg(f'plan {i}', a, b)
-                    for i, (a, b) in enumerate(zip(points[:-1], points[1:]))],
-                   self.follower.drift if self.follower else self.mean_velocity(state[0]))
+        points = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
+        self.follow(plan_legs(points, state[0]), state[0])
 
     def mean_velocity(self, position):
         """Velocity since the first pose. Without thrust yet this is the drift."""
@@ -160,7 +178,12 @@ class PathFollowerNode(Node):
         return self.get_clock().now().nanoseconds * 1e-9
 
     def step(self):
-        state = self.state(self.now())
+        t, before = self.now(), self.t
+        self.t = t
+        if t < before:
+            self.restart()
+            return
+        state = self.state(t)
         if state is None:
             return
         if self.first is None:
@@ -168,7 +191,7 @@ class PathFollowerNode(Node):
         if self.follower is None:
             if not self.lines or self.now() < self.first[0] + self.g('start_delay'):
                 return
-            self.start(plan_survey(self.lines, state[0]), self.mean_velocity(state[0]))
+            self.follow(plan_survey(self.lines, state[0]), state[0])
         thrust = self.follower.step(self.now(), *state) if not self.capsized else (0.0, 0.0)
         for pub, value in zip(self.thrust_pubs, thrust):
             pub.publish(Float64(data=float(value)))

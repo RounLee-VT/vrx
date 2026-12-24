@@ -120,7 +120,7 @@ def launch(context, *args, **kwargs):
     if transects not in ('', 'plan'):
         first = path_following.read_lines(transects, cfg('lines'), float(cfg('line_offset')))[0]
         pose[:2] = first.start.tolist()
-        pose[5] = first.locate(first.start)[2]
+        pose[5] = first.direction
     for i, k in enumerate(['x', 'y', 'z', 'R', 'P', 'yaw']):
         if cfg(k) != '':
             pose[i] = float(cfg(k))

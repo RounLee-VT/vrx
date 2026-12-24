@@ -35,7 +35,7 @@ AT_START = 5.0          # distance from which the first line starts right away [
 class Leg:
     """Straight part of the path."""
 
-    name: str           # 'line <id>' or 'transfer'
+    name: str           # 'line <id>', 'transfer' or 'plan'
     start: np.ndarray   # world x, y [m]
     end: np.ndarray
 
@@ -43,13 +43,22 @@ class Leg:
     def length(self):
         return float(np.hypot(*(self.end - self.start)))
 
-    def locate(self, position):
-        """Distance along the leg and to its left [m], direction of the leg [rad]."""
+    @property
+    def direction(self):
+        """From east to north [rad]."""
         d = self.end - self.start
-        angle = math.atan2(d[1], d[0])
+        return math.atan2(d[1], d[0])
+
+    def locate(self, position):
+        """Distance of a position along the leg and to its left [m]."""
         r = np.asarray(position) - self.start
-        c, s = math.cos(angle), math.sin(angle)
-        return c * r[0] + s * r[1], -s * r[0] + c * r[1], angle
+        c, s = math.cos(self.direction), math.sin(self.direction)
+        return c * r[0] + s * r[1], -s * r[0] + c * r[1]
+
+    def distance(self, position):
+        """Shortest distance between a position and the leg [m]."""
+        along, left = self.locate(position)
+        return math.hypot(max(-along, along - self.length, 0.0), left)
 
 
 def read_lines(path, ids='', offset=0.0):
@@ -107,6 +116,26 @@ def plan_survey(lines, position=None):
     return legs
 
 
+def plan_legs(points, position):
+    """Legs along the points of a planned path.
+
+    A planner needs time: the vessel may have passed the first points already. It
+    begins with the part of the path next to it, or goes to the first point if
+    that is far away.
+    """
+    legs = []
+    here, *others = np.asarray(points, float)
+    for point in others:
+        if np.hypot(*(point - here)) > 0.01:        # without repeated points
+            legs.append(Leg('plan', here, point))
+            here = point
+    while len(legs) > 1 and legs[1].distance(position) <= legs[0].distance(position):
+        legs.pop(0)
+    if not legs or legs[0].distance(position) > AT_START:
+        legs.insert(0, Leg('plan', np.asarray(position, float), legs[0].start if legs else here))
+    return legs
+
+
 def wrap(angle):
     """Angle in [-pi, pi)."""
     return (angle + math.pi) % (2.0 * math.pi) - math.pi
@@ -126,20 +155,24 @@ class PathFollower:
     """
 
     def __init__(self, legs, speed, vessel, drift=(0.0, 0.0)):
-        self.legs = legs
+        self.follow(legs)
         self.speed = speed
         self.coefficients = vessel['drag']
         self.arm = abs(vessel['thrusters']['left'][1])
         self.max_thrust = vessel['thrusters']['max_thrust']
         self.lookahead = vessel['control']['lookahead'] * speed     # [m]
         self.max_yaw_rate = vessel['control']['yaw_rate']
-        self.index = 0
-        self.cross_track = 0.0              # to the left of the leg [m]
         self.t = None
         self.forward = 0.0                  # smoothed speed ahead over ground [m/s]
         self.thrust = 0.0                   # smoothed sum of both thrusters [N]
         self.drift = np.array(drift, float)
         self.moment = 0.0                   # integral part of the yaw controller [N m]
+
+    def follow(self, legs):
+        """Replace the legs. What was learned about speed and drift is kept."""
+        self.legs = legs
+        self.index = 0
+        self.cross_track = 0.0              # to the left of the leg [m]
 
     @property
     def finished(self):
@@ -149,12 +182,22 @@ class PathFollower:
     def leg_name(self):
         return 'finished' if self.finished else self.legs[self.index].name
 
-    def corner_ahead(self):
-        """True if the current leg is the last one or the next one turns away."""
-        if self.index + 1 >= len(self.legs):
-            return True
-        a, b = (leg.locate(leg.start)[2] for leg in self.legs[self.index:self.index + 2])
-        return abs(wrap(b - a)) > CORNER
+    def look_ahead(self, to_go):
+        """Direction of the path where a turn that begins now takes effect [rad], and
+        distance to the next corner or the end [m].
+
+        to_go: rest of the current leg [m]. The path of a planner can be a curve
+        of many short legs; only a sharp bend counts as a corner.
+        """
+        direction = last = self.legs[self.index].direction
+        for leg in self.legs[self.index + 1:]:
+            if to_go > STOP_TIME * self.speed or abs(wrap(leg.direction - last)) > CORNER:
+                break
+            last = leg.direction
+            if to_go < self.speed / HEADING_GAIN:
+                direction = last
+            to_go += leg.length
+        return direction, to_go
 
     def drag(self, speed):
         """Drag [N] at a speed ahead through the water [m/s]."""
@@ -164,6 +207,11 @@ class PathFollower:
         """Speed ahead through the water [m/s] at which the drag equals the thrust [N]."""
         a, b = self.coefficients['xUU'], self.coefficients['xU']
         return math.copysign((math.sqrt(b * b + 4.0 * a * abs(thrust)) - b) / (2.0 * a), thrust)
+
+    def expected_velocity(self, heading):
+        """Velocity over ground from thrust and drift, world x, y [m/s]."""
+        ahead = np.array([math.cos(heading), math.sin(heading)])
+        return self.speed_from(self.thrust) * ahead + self.drift
 
     def step(self, t, position, heading, velocity, yaw_rate):
         """Thrust of the left and the right thruster [N].
@@ -178,7 +226,7 @@ class PathFollower:
 
         while not self.finished:
             leg = self.legs[self.index]
-            along, self.cross_track, direction = leg.locate(position)
+            along, self.cross_track = leg.locate(position)
             to_go = leg.length - along
             if to_go > 0.0:
                 break
@@ -187,9 +235,8 @@ class PathFollower:
             return 0.0, 0.0
 
         # Wanted velocity over ground, and from it the one through the water
-        speed = self.speed
-        if self.corner_ahead():
-            speed = min(speed, max(to_go / STOP_TIME, CORNER_SPEED * speed))
+        direction, to_corner = self.look_ahead(to_go)
+        speed = min(self.speed, max(to_corner / STOP_TIME, CORNER_SPEED * self.speed))
         course = direction - math.atan2(self.cross_track, self.lookahead)
         to_line = np.array([math.cos(course), math.sin(course)])
         own = speed * to_line - self.drift
@@ -228,6 +275,7 @@ class PositionFilter:
     def __init__(self, acceleration=0.3):
         self.q = acceleration ** 2
         self.t = None
+        self.measured = None            # time of the last measurement [s]
         self.x = np.zeros((2, 2))       # rows: position, velocity; columns: x, y
 
     def predict(self, t):
@@ -235,19 +283,29 @@ class PositionFilter:
         dt = t - self.t
         return self.x[0] + dt * self.x[1], self.x[1].copy()
 
-    def update(self, t, position, sigma):
-        """Use a measured position with the standard deviation sigma [m]."""
-        if self.t is None:
-            self.t = t
-            self.x[0] = position
-            self.P = np.diag([sigma ** 2, 1.0])
-            return
+    def advance(self, t):
+        """Go on to time t [s] without a measurement."""
         dt = max(t - self.t, 0.0)
         F = np.array([[1.0, dt], [0.0, 1.0]])
         Q = self.q * np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]])
         self.x = F @ self.x
         self.P = F @ self.P @ F.T + Q
+        self.t = t
+
+    def coast(self, t, velocity):
+        """Go on to time t [s] with a known velocity: dead reckoning in an outage."""
+        self.x[1] = velocity
+        self.advance(t)
+
+    def update(self, t, position, sigma):
+        """Use a measured position with the standard deviation sigma [m]."""
+        self.measured = t
+        if self.t is None:
+            self.t = t
+            self.x[0] = position
+            self.P = np.diag([sigma ** 2, 1.0])
+            return
+        self.advance(t)
         gain = self.P[:, 0] / (self.P[0, 0] + sigma ** 2)
         self.x = self.x + np.outer(gain, np.asarray(position) - self.x[0])
         self.P = self.P - np.outer(gain, self.P[0])
-        self.t = t
