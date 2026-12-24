@@ -4,6 +4,7 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.impl.implementation_singleton import rclpy_implementation
+from rclpy.time import Time
 
 from sensor_msgs.msg import PointCloud2, PointField
 
@@ -13,6 +14,12 @@ FIELD_TYPES = {'<f4': PointField.FLOAT32, '<u2': PointField.UINT16,
 
 def seconds(stamp):
     return stamp.sec + stamp.nanosec * 1e-9
+
+
+def shift_stamp(stamp, offset):
+    """The stamp `offset` seconds later. None before zero: ROS has no such time."""
+    nanoseconds = Time.from_msg(stamp).nanoseconds + round(1e9 * offset)
+    return Time(nanoseconds=nanoseconds).to_msg() if nanoseconds >= 0 else None
 
 
 def quat_to_matrix(q):

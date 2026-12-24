@@ -13,12 +13,11 @@ import json
 
 import numpy as np
 from rclpy.node import Node
-from rclpy.time import Duration, Time
 from sensor_msgs.msg import NavSatFix, NavSatStatus
 from std_msgs.msg import String
 
 from vrx_gz.gnss_errors import MODES, NO_FIX, GnssErrors, ModeSchedule, shift_position
-from vrx_gz.ros_helpers import run_node, seconds
+from vrx_gz.ros_helpers import run_node, seconds, shift_stamp
 
 
 class GnssSim(Node):
@@ -73,6 +72,9 @@ class GnssSim(Node):
             self.mode = mode
             self.get_logger().info(f'{self.errors.t:.1f} s: GNSS solution {mode}')
 
+        stamp = shift_stamp(msg.header.stamp, self.g('time_offset'))
+        if stamp is None:
+            return
         out = msg
         if mode == NO_FIX:
             out.status.status = NavSatStatus.STATUS_NO_FIX
@@ -84,8 +86,7 @@ class GnssSim(Node):
                 msg.latitude, msg.longitude, msg.altitude, error))
             out.position_covariance = np.diag(sigma ** 2).ravel().tolist()
             out.position_covariance_type = NavSatFix.COVARIANCE_TYPE_DIAGONAL_KNOWN
-        out.header.stamp = (Time.from_msg(msg.header.stamp) +
-                            Duration(seconds=self.g('time_offset'))).to_msg()
+        out.header.stamp = stamp
         self.fix_pub.publish(out)
         self.mode_pub.publish(String(data=mode))
 

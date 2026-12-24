@@ -52,7 +52,7 @@ from vrx_gz import sonar_acoustics as acoustics
 from vrx_gz import water
 from vrx_gz.coastal_materials import MaterialMap
 from vrx_gz.omniscan3d import encode_end_ping_info, encode_point_set
-from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds
+from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds, shift_stamp
 
 POINT_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'angle', 'tof', 'pwr', 'pt_type', 'material', 'path'],
@@ -230,8 +230,10 @@ class Omniscan3DSim(Node):
 
     def publish(self, fan_header, up, signal, found, material):
         g = self.g
-        header = Header(frame_id=fan_header.frame_id, stamp=(
-            Time.from_msg(fan_header.stamp) + Duration(seconds=g('time_offset'))).to_msg())
+        stamp = shift_stamp(fan_header.stamp, g('time_offset'))
+        if stamp is None:
+            return
+        header = Header(frame_id=fan_header.frame_id, stamp=stamp)
         distance = 0.5 * self.sound_speed * found['time']
         out = np.zeros(len(found), POINT_DTYPE)
         out['x'] = distance * np.cos(found['angle'])

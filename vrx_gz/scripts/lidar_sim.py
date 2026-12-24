@@ -24,7 +24,7 @@ from collections import deque
 import numpy as np
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from rclpy.time import Duration, Time
+from rclpy.time import Time
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 from std_msgs.msg import Header
@@ -33,7 +33,7 @@ import tf2_ros
 from vrx_gz.coastal_materials import MaterialMap
 from vrx_gz.lidar_returns import grid_normals, surface_returns
 from vrx_gz.rolling_scan import RollingScanAssembler
-from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds
+from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds, shift_stamp
 
 # A snapshot is ~1 MB, sent as many DDS fragments. With best effort one lost
 # fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived.
@@ -167,8 +167,10 @@ class LidarSim(Node):
         if complete is None:
             return
         header, raw_sweep, filtered_sweep = complete
-        header = Header(frame_id=header.frame_id, stamp=(
-            Time.from_msg(header.stamp) + Duration(seconds=self.g('time_offset'))).to_msg())
+        out_stamp = shift_stamp(header.stamp, self.g('time_offset'))
+        if out_stamp is None:
+            return
+        header = Header(frame_id=header.frame_id, stamp=out_stamp)
         self.sweeps += 1
         self.raw_pub.publish(make_cloud(header, raw_sweep))
         if filtered_sweep is None:

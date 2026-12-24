@@ -230,6 +230,7 @@ if(BUILD_TESTING)
       omniscan3d
       path_following
       rolling_scan
+      ros_helpers
       sonar_acoustics
       survey_batch
       survey_lines

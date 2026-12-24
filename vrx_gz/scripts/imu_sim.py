@@ -10,11 +10,10 @@ import math
 
 import numpy as np
 from rclpy.node import Node
-from rclpy.time import Duration, Time
 from sensor_msgs.msg import Imu
 
 from vrx_gz.imu_errors import WHITE, ImuErrors
-from vrx_gz.ros_helpers import run_node, seconds
+from vrx_gz.ros_helpers import run_node, seconds, shift_stamp
 
 
 class ImuSim(Node):
@@ -30,7 +29,7 @@ class ImuSim(Node):
         g = lambda k: self.get_parameter(k).value  # noqa: E731
         tilt, heading = math.radians(g('tilt_deg')), math.radians(g('heading_deg'))
         self.errors = ImuErrors(g('seed'), tilt, heading)
-        self.offset = Duration(seconds=g('time_offset'))
+        self.offset = g('time_offset')
         self.covariances = [np.diag(np.square(s)).ravel() for s in (
             [tilt, tilt, heading], WHITE[:3], WHITE[3:])]
         self.pub = self.create_publisher(Imu, g('output_topic'), 50)
@@ -39,6 +38,9 @@ class ImuSim(Node):
                                f"{g('heading_deg')} deg in heading, seed {g('seed')}")
 
     def cb(self, msg):
+        stamp = shift_stamp(msg.header.stamp, self.offset)
+        if stamp is None:
+            return
         errors, turn = self.errors.at(seconds(msg.header.stamp))
         w, a, q = msg.angular_velocity, msg.linear_acceleration, msg.orientation
         w.x, w.y, w.z, a.x, a.y, a.z = (
@@ -49,7 +51,7 @@ class ImuSim(Node):
         q.x, q.y, q.z, q.w = (product / np.linalg.norm(product)).tolist()
         (msg.orientation_covariance, msg.angular_velocity_covariance,
          msg.linear_acceleration_covariance) = self.covariances
-        msg.header.stamp = (Time.from_msg(msg.header.stamp) + self.offset).to_msg()
+        msg.header.stamp = stamp
         self.pub.publish(msg)
 
 
