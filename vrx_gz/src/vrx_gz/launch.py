@@ -17,7 +17,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch.actions import GroupAction
 from launch.actions import IncludeLaunchDescription
 from launch.actions import RegisterEventHandler
-from launch.event_handlers import OnProcessExit
+from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -31,6 +31,7 @@ from launch_ros.actions import PushRosNamespace
 import vrx_gz.bridges
 
 import os
+import subprocess
 
 GYMKHANA_WORLDS = [
   'gymkhana_task'
@@ -211,6 +212,18 @@ FOLLOWPATH_WORLDS = [
   'follow_path5'
 ]
 
+def stop_gazebo(event, context):
+    """Send Gazebo the signal of Ctrl-C.
+
+    Gazebo runs below a shell that does not pass on the signal of the launch, so
+    without this it goes on after a shutdown that does not come from the terminal.
+    """
+    shells = subprocess.run(['pgrep', '-P', str(os.getpid()), '-f', 'gz sim'],
+                            capture_output=True, text=True).stdout.split()
+    for pid in shells:
+        subprocess.run(['pkill', '-INT', '-P', pid])
+
+
 def simulation(world_name, headless=False, paused=False, extra_gz_args=''):
     gz_args = ['-v 4']
     if not paused:
@@ -227,7 +240,8 @@ def simulation(world_name, headless=False, paused=False, extra_gz_args=''):
         PythonLaunchDescriptionSource([os.path.join(
             get_package_share_directory('ros_gz_sim'), 'launch'),
             '/gz_sim.launch.py']),
-        launch_arguments={'gz_args': ' '.join(gz_args)}.items())
+        launch_arguments={'gz_args': ' '.join(gz_args),
+                          'on_exit_shutdown': 'true'}.items())
 
     # Register handler for shutting down ros launch when ign gazebo process exits
     # monitor_sim.py will run until it can not find the ign gazebo process.
@@ -249,7 +263,8 @@ def simulation(world_name, headless=False, paused=False, extra_gz_args=''):
         )
     )
 
-    return [gz_sim, monitor_sim_proc, sim_exit_event_handler]
+    return [gz_sim, monitor_sim_proc, sim_exit_event_handler,
+            RegisterEventHandler(OnShutdown(on_shutdown=stop_gazebo))]
 
 
 def competition_bridges(world_name, competition_mode=False):
