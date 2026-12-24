@@ -59,6 +59,10 @@ namespace vrx
     ///
     /// <topic_wind_direction>: The debug topic to advertise the wind direction.
     ///
+    /// <topic_wind_velocity>: If set, topic of the wind velocity in the world
+    /// frame as a stamped gz.msgs.Twist, sent at <update_rate> in simulation
+    /// time.
+    ///
     /// TODO: Example sdf
 
     class USVWind

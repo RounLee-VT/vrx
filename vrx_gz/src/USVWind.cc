@@ -8,6 +8,7 @@
 #include <gz/sim/Entity.hh>
 #include <gz/transport/Node.hh>
 #include <gz/msgs/float.pb.h>
+#include <gz/msgs/twist.pb.h>
 #include "gz/msgs/Utility.hh"
 #include "gz/sim/components/LinearVelocity.hh"
 #include "gz/sim/components/Inertial.hh"
@@ -96,6 +97,14 @@ public:
   /// \brief Transport node publisher for wind direction
 public:
   transport::Node::Publisher windDirectionPub;
+
+  /// \brief Transport node publisher for the wind velocity
+public:
+  transport::Node::Publisher windVelocityPub;
+
+  /// \brief Publishing period of the wind velocity
+public:
+  std::chrono::steady_clock::duration windVelocityPeriod{0};
 
   /// \brief Update rate buffer for wind speed and direction
 public:
@@ -251,6 +260,16 @@ void USVWind::Configure(const sim::Entity &_entity,
 
   this->dataPtr->windDirectionPub = this->dataPtr->node.Advertise<msgs::Float>(
       this->dataPtr->topicWindDirection, opts);
+
+  if (sdf->HasElement("topic_wind_velocity") && this->dataPtr->updateRate > 0)
+  {
+    this->dataPtr->windVelocityPub =
+        this->dataPtr->node.Advertise<msgs::Twist>(
+            sdf->Get<std::string>("topic_wind_velocity"));
+    this->dataPtr->windVelocityPeriod =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::duration<double>(1.0 / this->dataPtr->updateRate));
+  }
 }
 
 //////////////////////////////////////////////////
@@ -314,6 +333,18 @@ void USVWind::PreUpdate(
   windVelMsg.set_data(velocity);
   this->dataPtr->windSpeedPub.Publish(windVelMsg);
   this->dataPtr->windDirectionPub.Publish(this->dataPtr->windDirMsg);
+  const math::Vector3d windVelocity = this->dataPtr->windDirection * velocity;
+  if (this->dataPtr->windVelocityPeriod.count() > 0 &&
+      _info.simTime.count() % this->dataPtr->windVelocityPeriod.count() == 0)
+  {
+    msgs::Twist windMsg;
+    *windMsg.mutable_header()->mutable_stamp() = msgs::Convert(_info.simTime);
+    auto *frame = windMsg.mutable_header()->add_data();
+    frame->set_key("frame_id");
+    frame->add_value("world");
+    msgs::Set(windMsg.mutable_linear(), windVelocity);
+    this->dataPtr->windVelocityPub.Publish(windMsg);
+  }
   for (auto &windObj : this->dataPtr->windObjs)
   {
     // Apply the forces of the wind to all wind objects only if they have been
@@ -326,14 +357,19 @@ void USVWind::PreUpdate(
     auto worldVel = 
         *std::move(_ecm.ComponentData<sim::components::WorldLinearVelocity>
         (windObj.linkEntity));
-    math::Vector3d relativeWind =
-        this->dataPtr->windDirection * velocity - worldVel;
-    math::Vector3d windForce(
+    // The coefficients belong to the axes of the link: turn the apparent wind
+    // into the link frame, and force and torque back into the world frame.
+    const math::Quaterniond rotation =
+        _ecm.Component<sim::components::WorldPose>(
+        windObj.linkEntity)->Data().Rot();
+    const math::Vector3d relativeWind =
+        rotation.RotateVectorReverse(windVelocity - worldVel);
+    const math::Vector3d windForce = rotation.RotateVector(math::Vector3d(
         windObj.windCoeff.X() * relativeWind.X() * abs(relativeWind.X()),
-        windObj.windCoeff.Y() * relativeWind.Y() * abs(relativeWind.Y()), 0);
-    math::Vector3d windTorque(0.0, 0.0,
-                              -2.0 * windObj.windCoeff.Z() * relativeWind.X() * 
-                              relativeWind.Y());
+        windObj.windCoeff.Y() * relativeWind.Y() * abs(relativeWind.Y()), 0));
+    const math::Vector3d windTorque = rotation.RotateVector(math::Vector3d(
+        0.0, 0.0,
+        -2.0 * windObj.windCoeff.Z() * relativeWind.X() * relativeWind.Y()));
     auto linkWrenchComp =
         _ecm.Component<sim::components::ExternalWorldWrenchCmd>
         (windObj.linkEntity);
