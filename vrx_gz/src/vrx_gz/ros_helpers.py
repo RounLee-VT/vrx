@@ -1,5 +1,7 @@
 """Helpers of the simulated sensors: stamps, rotations, PointCloud2, main loop."""
 
+import signal
+
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -58,5 +60,8 @@ def run_node(node_class):
     except rclpy_implementation.RCLError:
         if rclpy.ok():      # else: stopped just before waiting for messages
             raise
+    # Ctrl+C arrives twice, from the terminal and from ros2 launch. The second
+    # one must not interrupt the clean-up.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     node.destroy_node()
     rclpy.try_shutdown()
