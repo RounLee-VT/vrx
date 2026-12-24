@@ -266,6 +266,12 @@ every range step. Speckle, the beam width of about 6°, noise, echoes over the
 water surface and the seafloor, and the motion of the vessel until an echo
 arrives therefore act on the points as in a real sonar.
 
+Echoes over the water surface are reflected at the waves of the simulation
+(`src/vrx_gz/wave_field.py`). Shorter waves add random slopes, together with the
+variance of Cox and Munk (1954) for the wind speed. They spread the reflected sound
+much wider than the transmit beam of 0.8°, so these echoes do not depend on how far
+the vessel pitches, and the ways out and back have independent phases.
+
 * `points`: `x y z angle tof pwr pt_type`, and as ground truth `material` and
   `path` (0 direct echo, 1 over the water surface, 2 over the seafloor, 3 over
   both, −1 noise or side lobe). The frame has x along the boresight and z aft.
@@ -284,25 +290,28 @@ arrives therefore act on the points as in a real sonar.
   support: echoes from port and starboard compete for the same range steps.
   Simulated over 4.4 m of water with moderate waves:
 
-  | `sonar_tilt` | Points per ping | Swath | Echoes over surface or seafloor |
+  | `sonar_tilt` | Points per ping | Swath (90 % of the direct echoes) | Echoes over surface or seafloor |
   |---|---|---|---|
-  | 0 | 181 | 6.5 m to both sides | 27 % |
-  | 45 | 484 | 1.4 m to port, 21 m to starboard | 2 % |
+  | 0 | 216 | 6.5 m to both sides | 39 % |
+  | 45 | 492 | 2.5 to 22 m to starboard | 3 % |
 
 * **Calibration:** noise level and the two reflection factors were adjusted to
   these recordings, simulated over the seafloor seen in them. Real / simulated:
 
   | Recording | Points per ping | Far below the seafloor | Angle jumps > 10° between range steps |
   |---|---|---|---|
-  | docks | 323 / 324 | 0.9 / 2.2 % | 1.8 / 2.8 % |
-  | ferry | 246 / 201 | 0.8 / 0.3 % | 1.0 / 1.0 % |
-  | narrow channel | 322 / 394 | 2.3 / 3.3 % | 2.4 / 4.2 % |
-  | maximum range | 201 / 197 | 4.3 / 2.0 % | 2.0 / 2.2 % |
+  | docks | 323 / 322 | 0.9 / 2.2 % | 1.8 / 2.9 % |
+  | ferry | 246 / 201 | 0.8 / 0.2 % | 1.0 / 0.8 % |
+  | narrow channel | 322 / 393 | 2.3 / 3.2 % | 2.4 / 4.2 % |
+  | maximum range | 201 / 196 | 4.3 / 1.8 % | 2.0 / 2.3 % |
 
   The weakest agreement is at long range (ferry). The backscatter strengths of
   the materials come from the literature, not from the recordings.
+* **Rendering error:** Gazebo reads the fan from depth maps with 1024 pixels per 90°,
+  too coarse for far and flat ground. This adds echoes over the water surface: 3.5 %
+  of the points in a survey with moderate waves, 2.7 % with exact rays (below).
 * Not modelled: refraction by sound speed layers, water-column targets, automatic
-  range, waves on the surface in the echo geometry (it is a rough plane).
+  range.
 
 ## Survey lines, path following and energy
 
@@ -339,6 +348,23 @@ the drift seen before.
 
 `battery_sim` publishes `/wamv/battery` (`sensor_msgs/BatteryState`): the power of
 each thruster grows with its thrust to the power 1.5, plus a constant hotel load.
+
+### LiDAR and sonar without Gazebo
+
+The motion of the vessel depends neither on the seabed nor on LiDAR and sonar. One
+motion is therefore enough for data over all epochs of a world, over a seabed of your
+own (`WorldSurface.from_heights`) and with other settings or mountings of the sensors.
+
+1. `ranging:=false` runs a survey without LiDAR, sonar and camera, several times faster
+   than real time. Vessel, waves, IMU and GNSS are the same: the positions with and
+   without the sensors differ by 1.4 mm (rms) for the same seed.
+2. `src/vrx_gz/offline_sensors.py` computes the LiDAR and sonar points for the recorded
+   motion with the code of the two nodes and exact rays. It needs `open3d`
+   (`pip install open3d`), and computes a survey of 340 s in about 20 s on 28 cores.
+
+Compared with the points recorded in Gazebo for the same motion: 393.6 and 393.4 sonar
+points per ping, medians of power and range equal to 0.1 dB and 1 cm, 0.06 % more LiDAR
+points.
 
 ### Many runs
 

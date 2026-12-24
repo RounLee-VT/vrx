@@ -9,6 +9,8 @@
   ros2 launch vrx_gz coastal_survey.launch.py vessel:=blueboat transects:=auto lines:=3,4
   ros2 launch vrx_gz coastal_survey.launch.py transects:=auto pose:=gnss \\
       record:=/data/run1 exit_when_done:=true headless:=true rviz:=false
+  ros2 launch vrx_gz coastal_survey.launch.py transects:=auto ranging:=false \\
+      record:=/data/motion1 exit_when_done:=true headless:=true rviz:=false
 
 Waves, tide, current, wind, GNSS and IMU quality and time stamp errors come from
 config/survey_conditions.yaml. The world file with these conditions, the robot
@@ -72,6 +74,10 @@ from vrx_gz import path_following
 from vrx_gz import survey_conditions
 from vrx_gz import water as water_properties
 from vrx_gz.model import Model
+from vrx_gz.survey_batch import RANGING_TOPICS
+
+
+FASTEST = 8.0           # real-time factor without LiDAR, sonar and camera
 
 
 def launch(context, known_arguments):
@@ -84,6 +90,7 @@ def launch(context, known_arguments):
     lidar_scan_mode = cfg('lidar_scan_mode').lower()
     if lidar_scan_mode not in ('sequential', 'instantaneous'):
         raise ValueError('lidar_scan_mode must be sequential or instantaneous')
+    ranging = cfg('ranging').lower() == 'true'
 
     seed = int(cfg('seed'))
     if seed < 1:                # the wind plugin takes 0 for a random seed
@@ -126,7 +133,7 @@ def launch(context, known_arguments):
     world_file = os.path.join(share, 'worlds', f'{world}.sdf')
     conditions = survey_conditions.write_world(
         world_file, os.path.join(log_dir, f'{world}.sdf'), conditions, seed, vessel['wind'],
-        pose[:2])
+        pose[:2], None if ranging else FASTEST)
     origin = survey_conditions.world_origin(world_file)
     with open(os.path.join(share, 'version.txt')) as f:
         version = f.read().strip()
@@ -139,6 +146,7 @@ def launch(context, known_arguments):
     urdf = cfg('urdf') or os.path.join(wamv_share, 'urdf', 'wamv_survey.urdf.xacro')
     robot = Model('wamv', 'wam-v', pose)
     robot.set_urdf(urdf)
+    robot.rendering = ranging
     if sim_mode == 'full':
         robot.output_dir = log_dir
     if not cfg('urdf'):
@@ -199,16 +207,31 @@ def launch(context, known_arguments):
             arguments=['--frame-id', 'wamv/base_link',
                        '--child-frame-id', 'wamv/wamv/base_link'],
             parameters=[{'use_sim_time': True}]))
-        actions.append(Node(
-            package='vrx_gz', executable='lidar_sim.py',
-            name='lidar_sim', output='screen', additional_env=large_messages,
-            parameters=[{'use_sim_time': True, 'world': world,
-                         'water_level': water_level, 'margin': 0.0,
-                         'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
-                         'self_box_max': [float(v) for v in vessel['sensors']['self_box'][1]],
-                         'time_offset': conditions['time_offset']['lidar'],
-                         'range_noise': [0.0, 0.0] if cfg('urdf') else [0.005, 0.03],
-                         'seed': seed, 'scan_mode': lidar_scan_mode}]))
+        if ranging:
+            actions.append(Node(
+                package='vrx_gz', executable='lidar_sim.py',
+                name='lidar_sim', output='screen', additional_env=large_messages,
+                parameters=[{'use_sim_time': True, 'world': world,
+                             'water_level': water_level, 'margin': 0.0,
+                             'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
+                             'self_box_max': [float(v) for v in vessel['sensors']['self_box'][1]],
+                             'time_offset': conditions['time_offset']['lidar'],
+                             'range_noise': [0.0, 0.0] if cfg('urdf') else [0.005, 0.03],
+                             'seed': seed, 'scan_mode': lidar_scan_mode}]))
+            waves = {**conditions['waves'], 'seed': seed}
+            actions.append(Node(
+                package='vrx_gz', executable='omniscan3d_sim.py',
+                name='omniscan3d_sim', output='screen',
+                parameters=[{'use_sim_time': True, 'world': world,
+                             'water_level': water_level,
+                             'temperature': float(water['temperature']),
+                             'salinity': float(water['salinity']),
+                             'assumed_sound_speed': float(water['sonar_sound_speed'] or 0.0),
+                             'wind_speed': float(conditions['wind']['speed']),
+                             'waves': ParameterValue(json.dumps(waves), value_type=str),
+                             'time_offset': conditions['time_offset']['sonar'],
+                             'publish_channels': cfg('sonar_channels').lower() == 'true',
+                             'seed': seed}]))
         gnss = dict(conditions['gnss'])
         gnss['outages'] = json.dumps(gnss.get('outages', []))
         actions.append(Node(
@@ -223,18 +246,6 @@ def launch(context, known_arguments):
                 parameters=[{'use_sim_time': True, 'seed': seed,
                              'time_offset': conditions['time_offset']['imu'],
                              **conditions['imu']}]))
-        actions.append(Node(
-            package='vrx_gz', executable='omniscan3d_sim.py',
-            name='omniscan3d_sim', output='screen',
-            parameters=[{'use_sim_time': True, 'world': world,
-                         'water_level': water_level,
-                         'temperature': float(water['temperature']),
-                         'salinity': float(water['salinity']),
-                         'assumed_sound_speed': float(water['sonar_sound_speed'] or 0.0),
-                         'wind_speed': float(conditions['wind']['speed']),
-                         'time_offset': conditions['time_offset']['sonar'],
-                         'publish_channels': cfg('sonar_channels').lower() == 'true',
-                         'seed': seed}]))
         actions.append(Node(
             package='vrx_gz', executable='battery_sim.py',
             name='battery_sim', output='screen',
@@ -257,7 +268,8 @@ def launch(context, known_arguments):
                     on_exit=[EmitEvent(event=Shutdown(reason='survey finished'))])))
         if cfg('record'):
             with open(os.path.join(share, 'config', 'survey_recording.yaml')) as f:
-                topics = yaml.safe_load(f)
+                topics = [topic for topic in yaml.safe_load(f)
+                          if ranging or not topic.startswith(RANGING_TOPICS)]
             actions.append(ExecuteProcess(
                 cmd=['ros2', 'bag', 'record', '--use-sim-time', '--storage', 'mcap',
                      '--storage-preset-profile', 'zstd_fast',
@@ -312,6 +324,9 @@ def generate_launch_description():
                               description='stop everything after the last line'),
         DeclareLaunchArgument('record', default_value='',
                               description='new folder for a recording with all settings'),
+        DeclareLaunchArgument('ranging', default_value='true',
+                              description='false: no LiDAR, sonar and camera, several times '
+                                          'faster (their data: vrx_gz/offline_sensors.py)'),
         DeclareLaunchArgument('rviz_config', default_value='',
                               description='RViz config (default: config/coastal_survey.rviz)'),
         DeclareLaunchArgument('sim_mode', default_value='full',

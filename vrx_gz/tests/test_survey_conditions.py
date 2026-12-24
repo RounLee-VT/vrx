@@ -108,3 +108,11 @@ def test_window_opens_at_the_vessel(tmp_path):
     assert (x + to_water * math.cos(yaw), y + to_water * math.sin(yaw)) == pytest.approx(
         (-60.0, 43.0), abs=0.1)
     assert math.hypot(to_water, z) == pytest.approx(survey_conditions.VIEW_DISTANCE, abs=0.1)
+
+
+def test_speed_of_the_simulation(tmp_path):
+    target = tmp_path / 'world.sdf'
+    for given, expected in ((None, 1.0), (8.0, 8.0)):
+        survey_conditions.write_world(WORLD, target, load('world'), 1, real_time_factor=given)
+        factor = ElementTree.parse(target).findtext('world/physics/real_time_factor')
+        assert float(factor) == expected

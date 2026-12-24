@@ -16,6 +16,8 @@ from vrx_gz.ros_helpers import seconds
 ODOMETRY = '/wamv/ground_truth/odometry'
 LEG = '/wamv/survey/leg'
 BATTERY = '/wamv/battery'
+# Topics of the sensors that ranging:=false switches off (coastal_survey.launch.py)
+RANGING_TOPICS = '/wamv/sensors/lidars', '/wamv/sensors/sonars'
 COUNTS = {
     'lidar_scans': '/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered',
     'sonar_pings': '/wamv/sensors/sonars/omniscan3d/points',
@@ -91,7 +93,8 @@ def summarize(folder, topics):
              metadata['rosbag2_bagfile_information']['topics_with_message_count']}
     summary = {'status': 'incomplete', 'version': survey['version'], 'world': survey['world'],
                'vessel': survey['vessel'], 'seed': survey['seed'],
-               'missing_topics': ' '.join(t for t in topics if not count.get(t))}
+               'missing_topics': ' '.join(t for t in topics if not count.get(t) and not (
+                   arguments.get('ranging') == 'false' and t.startswith(RANGING_TOPICS)))}
     summary.update({name: count.get(topic, 0) for name, topic in COUNTS.items()})
 
     messages = read_messages(folder / 'bag', {ODOMETRY: Odometry, LEG: String,

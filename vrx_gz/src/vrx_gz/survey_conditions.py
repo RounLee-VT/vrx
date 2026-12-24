@@ -89,11 +89,13 @@ def world_origin(world_file):
     return [float(origin.findtext(k)) for k in ('latitude_deg', 'longitude_deg', 'elevation')]
 
 
-def write_world(source, target, conditions, seed, wind_coefficients=None, start=None):
+def write_world(source, target, conditions, seed, wind_coefficients=None, start=None,
+                real_time_factor=None):
     """Write a copy of the world file `source` with the given conditions.
 
     start: x, y of the vessel. The Gazebo window opens there, with the view
     direction of the world file.
+    real_time_factor: highest speed of the simulation. None: that of the world file
 
     Fills in the conditions that were left to the world file and returns them.
     """
@@ -147,6 +149,9 @@ def write_world(source, target, conditions, seed, wind_coefficients=None, start=
         view = (start[0] - back * math.cos(yaw), start[1] - back * math.sin(yaw),
                 level + VIEW_DISTANCE * math.sin(pitch), roll, pitch, yaw)
         camera.text = ' '.join(f'{v:.3f}' for v in view)
+
+    if real_time_factor is not None:
+        tree.find('world/physics/real_time_factor').text = str(real_time_factor)
 
     tree.write(target)
     conditions['waves'] = {

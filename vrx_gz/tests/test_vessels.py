@@ -9,6 +9,8 @@ import pytest
 import xacro
 import yaml
 
+from vrx_gz.model import without_rendering
+
 URDF = os.path.join(get_package_share_directory('wamv_gazebo'), 'urdf')
 VESSELS = sorted(f[:-5] for f in os.listdir(os.path.join(URDF, 'vessels')) if f.endswith('.yaml'))
 DENSITY = 1014.0    # water of the coastal worlds [kg/m^3]
@@ -91,3 +93,16 @@ def test_links_and_thrusters(name):
                  for j in robot.iter('joint') if j.find('origin') is not None]
     assert vessel['thrusters']['left'] in positions
     assert vessel['thrusters']['right'] in positions
+
+
+def test_without_rendering():
+    _, robot = load('wamv16')
+    slow = ElementTree.fromstring(without_rendering(ElementTree.tostring(robot, 'unicode')))
+    rates = {sensor.get('type'): (float(sensor.findtext('update_rate')),
+                                  float(same.findtext('update_rate')))
+             for sensor, same in zip(slow.iter('sensor'), robot.iter('sensor'))
+             if sensor.find('update_rate') is not None}
+    assert {kind for kind, (new, _) in rates.items() if new < 1e-3} == {
+        'camera', 'gpu_ray', 'gpu_lidar'}
+    assert all(new == old for new, old in rates.values() if new >= 1e-3) and 'imu' in rates
+    assert len(list(slow.iter())) == len(list(robot.iter()))

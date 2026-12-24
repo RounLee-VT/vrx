@@ -228,6 +228,7 @@ if(BUILD_TESTING)
       gnss_errors
       imu_errors
       lidar_returns
+      offline_sensors
       omniscan3d
       path_following
       rolling_scan
@@ -238,7 +239,8 @@ if(BUILD_TESTING)
       survey_conditions
       terrain
       vessels
-      water)
+      water
+      wave_field)
     ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py
       APPEND_LIBRARY_DIRS $<TARGET_FILE_DIR:SonarAcoustics>)
   endforeach()

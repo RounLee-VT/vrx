@@ -31,6 +31,7 @@ Map types:
          (algae in the intertidal band, wet rock in the splash zone).
 """
 
+import copy
 import os
 
 import numpy as np
@@ -125,6 +126,15 @@ class MaterialMap:
     @property
     def available(self):
         return self.kind is not None
+
+    def with_heights(self, z):
+        """The same materials on a surface with other heights z [m], of the same shape as
+        the raster in the file. Only for maps of the type dem."""
+        if self.kind != 'dem' or np.shape(z) != self.surface.z.shape:
+            raise ValueError('needs the heights of a map of the type dem')
+        result, old = copy.copy(self), self.surface
+        result.surface = _Raster(z, old.cls, old.valid, old.dx, old.x_west, old.y_north)
+        return result
 
     def classify(self, P, error=0.1):
         """P: (N, 3) world points, error: of their heights [m], one or N values.

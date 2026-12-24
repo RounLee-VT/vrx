@@ -16,6 +16,7 @@
 import codecs
 import os
 import subprocess
+from xml.etree import ElementTree
 
 import sdformat14 as sdf
 
@@ -46,6 +47,15 @@ USVS = [
 WAVEFIELD_SIZE = {'sydney_regatta': 1000,}
 
 
+def without_rendering(urdf):
+    """The URDF text with cameras and LiDARs that stay in place but measure nothing."""
+    root = ElementTree.fromstring(urdf)
+    for sensor in root.iter('sensor'):
+        if sensor.get('type') in ('camera', 'gpu_ray', 'gpu_lidar'):
+            sensor.find('update_rate').text = '1e-6'
+    return ElementTree.tostring(root, encoding='unicode')
+
+
 class Model:
 
     def __init__(self, model_name, model_type, position):
@@ -58,6 +68,8 @@ class Model:
         self.urdf = ''
         # Further arguments of the robot xacro
         self.xacro_args = {}
+        # False: cameras and LiDARs measure nothing, which saves most of the time
+        self.rendering = True
         # ROS topics of sensor bridges to publish under another name
         self.topic_overrides = {}
         # Folder of the generated URDF. The default is shared by all launches:
@@ -258,6 +270,8 @@ class Model:
         if xacro_process.returncode != 0:
             raise RuntimeError(f'xacro failed: {stderr.decode()}')
         urdf_str = codecs.getdecoder('unicode_escape')(stdout)[0]
+        if not self.rendering:
+            urdf_str = without_rendering(urdf_str)
         print(xacro_command)
 
         # run gz sdf print to generate sdf file
