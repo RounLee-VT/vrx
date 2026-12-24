@@ -87,6 +87,9 @@ class vrx::WavefieldPrivate
   /// \brief Recalculate for an irregular sea with a JONSWAP/TMA spectrum.
   public: void RecalculateJonswap();
 
+  /// \brief Remove all component waves.
+  public: void ClearComponents();
+
   /// \brief Recalculate all derived quantities from inputs.
   public: void Recalculate();
 
@@ -274,7 +277,8 @@ void WavefieldPrivate::RecalculatePms()
                           (this->scale - 1.0 / this->scale) / 2.0);
   omegaSpacing.push_back(this->angularFrequency * (this->scale - 1.0));
 
-  for (size_t i = 0; i < this->number; ++i)
+  const size_t count = std::min<size_t>(this->number, 3);
+  for (size_t i = 0; i < count; ++i)
   {
     const int n = i - 1;
     const double scaleFactor = std::pow(this->scale, n);
@@ -286,7 +290,7 @@ void WavefieldPrivate::RecalculatePms()
     double q = 0.0;
     if (!math::equal(a, 0.0))
     {
-      q = std::min(1.0, this->steepness / (a * k * this->number));
+      q = std::min(1.0, this->steepness / (a * k * count));
     }
 
     this->amplitudes.push_back(a);
@@ -315,12 +319,7 @@ void WavefieldPrivate::RecalculateJonswap()
   this->wavelength = 2.0 * M_PI / this->wavenumber;
 
   // Update components
-  this->angularFrequencies.clear();
-  this->amplitudes.clear();
-  this->phases.clear();
-  this->wavenumbers.clear();
-  this->steepnesses.clear();
-  this->directions.clear();
+  this->ClearComponents();
 
   // Cumulative energy of the spectral shape. Its level does not matter, the
   // amplitudes follow from Hs. About 0.5 % of the energy is beyond 4 omegaP.
@@ -389,6 +388,17 @@ void WavefieldPrivate::RecalculateJonswap()
 }
 
 /////////////////////////////////////////////////
+void WavefieldPrivate::ClearComponents()
+{
+  this->angularFrequencies.clear();
+  this->amplitudes.clear();
+  this->phases.clear();
+  this->wavenumbers.clear();
+  this->steepnesses.clear();
+  this->directions.clear();
+}
+
+/////////////////////////////////////////////////
 void WavefieldPrivate::Recalculate()
 {
   if (!this->model.compare("PMS"))
@@ -397,7 +407,6 @@ void WavefieldPrivate::Recalculate()
     {
       gzwarn << "The PMS wavefield model has 3 components at most, not "
              << this->number << "." << std::endl;
-      this->number = 3;
     }
     this->RecalculatePms();
   }
@@ -414,7 +423,7 @@ void WavefieldPrivate::Recalculate()
     gzwarn << "Wavefield model specified as <" << this->model
            << "> which is not one of the supported wavefield models: "
            << "PMS, CWR or JONSWAP!!!" << std::endl;
-    this->number = 0;
+    this->ClearComponents();
   }
 }
 
@@ -728,7 +737,7 @@ bool Wavefield::Active() const
 ///////////////////////////////////////////////////////////////////////////////
 size_t Wavefield::Number() const
 {
-  return this->data->number;
+  return this->data->amplitudes.size();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

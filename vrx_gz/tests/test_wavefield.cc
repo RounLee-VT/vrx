@@ -185,6 +185,31 @@ TEST(Wavefield, Spreading)
   EXPECT_NEAR(square, M_PI * M_PI / 12.0 - 5.0 / 8.0, 0.01);
 }
 
+// A wrong model removes the waves. The other settings stay for the next message.
+TEST(Wavefield, UnknownModel)
+{
+  auto sea = Sea(0.5, 3.5, 6.0, 1);
+  const gz::math::Vector3d p(3.0, -4.0, 0.0);
+  const double before = sea->ComputeDepthSimply(p, 12.0);
+  auto change = [&sea](const std::string &_model)
+  {
+    gz::msgs::Any model;
+    model.set_type(gz::msgs::Any_ValueType_STRING);
+    model.set_string_value(_model);
+    gz::msgs::Param msg;
+    (*msg.mutable_params())["model"] = model;
+    sea->Load(msg);
+  };
+  change("JONSWOP");
+  EXPECT_EQ(sea->Number(), 0u);
+  EXPECT_DOUBLE_EQ(sea->ComputeDepthSimply(p, 12.0), 0.0);
+  change("PMS");
+  EXPECT_EQ(sea->Number(), 3u);
+  change("JONSWAP");
+  EXPECT_EQ(sea->Number(), 100u);
+  EXPECT_DOUBLE_EQ(sea->ComputeDepthSimply(p, 12.0), before);
+}
+
 // The existing model is untouched: three components, no phase.
 TEST(Wavefield, PiersonMoskowitz)
 {

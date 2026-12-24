@@ -283,8 +283,7 @@ void SimpleHydrodynamicsPrivate::ConfigureTruth(
   {
     const std::chrono::duration<double> period(
       1.0 / _sdf->Get<double>("truth_rate", 50.0).first);
-    this->truthPeriod =
-      std::chrono::duration_cast<std::chrono::milliseconds>(period);
+    this->truthPeriod = std::chrono::round<std::chrono::nanoseconds>(period);
   }
 }
 
@@ -562,8 +561,9 @@ void SimpleHydrodynamics::PreUpdate(
   const WaterMotion waves = this->dataPtr->WavesAtHull(*linkPose,
     std::chrono::duration<double>(time).count());
   const math::Vector3d current = this->dataPtr->UpdateCurrent(_info);
+  // The first step at or after each multiple of the period
   if (this->dataPtr->truthPeriod.count() > 0 &&
-      time.count() % this->dataPtr->truthPeriod.count() == 0)
+      time % this->dataPtr->truthPeriod < _info.dt)
   {
     this->dataPtr->PublishTruth(time, *linkPose, *worldLinearVel,
       *worldAngularVel, waves, current);
