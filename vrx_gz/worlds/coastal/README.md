@@ -329,15 +329,18 @@ normal and `r < 0` is landward. Face retreat between epochs is exactly
 | Epoch | Prescribed change |
 |---|---|
 | 0 | baseline |
-| 1 | block rockfall at x 40–75 m (up to 6.7 m retreat), talus cone, notch deepening (+0.8 m), slender stack loses 7 m, pocket beach −0.6 m |
+| 1 | block rockfall at x 40–75 m (up to 6.7 m retreat), talus cone, notch deepening (+0.8 m), slender stack loses 7 m (broken rim ±0.6 m), pocket beach −0.6 m |
 | 2 | main sea cave enlarged (+3 m deep, +2 m high), second rockfall at x −185…−165 m, talus reworked, slender stack collapses to a 3 m stump, beach partly recovers |
 
 Ground-truth files (`ground_truth/cliff_*`):
 * `cliff_coast_epoch{e}.json`: caves, stacks (centre, height, radius profile, volume), epoch parameters
-* `cliff_coast_epoch{e}_ground.npz` / `_plateau.npz`: platform/seabed and clifftop DEMs with validity masks
+* `cliff_coast_epoch{e}_ground.npz` / `_plateau.npz`: platform/seabed and clifftop DEMs with validity masks;
+  `mask_visible` leaves out the ground inside the rock of the cliff and the stacks
 * `cliff_coast_epoch{e}_face.npz`: `r(x, z)` face-offset map (0.5 m along-shore, 0.25 m vertical)
-* `cliff_coast_epoch{e}_mesh_points.npz`: points on the exact simulated surfaces (use for cloud-to-cloud / M3C2 references)
-* `cliff_change_epoch{a}_to_epoch{b}.npz/.png`, `cliff_change_summary.json`: face `dr`, ground `dz`, retreat volume, deposition, stack changes
+* `cliff_coast_epoch{e}_mesh_points.npz`: points on the exact simulated surfaces without their hidden parts (use for cloud-to-cloud / M3C2 references)
+* `cliff_change_epoch{a}_to_epoch{b}.npz/.png`, `cliff_change_summary.json`: face `dr`, ground `dz`, retreat volume, deposition, stack changes.
+  The maps are NaN, and the volumes count nothing, where the surface is hidden in one of the epochs
+  (ground inside the rock, face under the ground or talus)
 
 The exact meshes are `vrx_gz/models/cliff_coast_terrain_epoch{e}/meshes/{ground,plateau,cliff}.obj`.
 

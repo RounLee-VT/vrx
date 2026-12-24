@@ -34,7 +34,7 @@ import os
 
 import numpy as np
 from PIL import Image
-from scipy import integrate, ndimage
+from scipy import ndimage
 
 import terrain_lib as tl
 from gen_synthetic import GT, MODELS, WORLDS, fixed_noise, smoothstep
@@ -173,24 +173,33 @@ def stack_geometry(k, st, ep, bed_z):
     th = np.linspace(0, 2 * np.pi, nth + 1)
     height = 1.5 + st['h']
     levels = np.linspace(zb, zb + height, max(4, int(math.ceil(height / 0.5)) + 1))
-    zs = np.append(levels[levels < ztop - 1e-6], ztop)
-    TH, ZZ = np.meshgrid(th, zs)
     rng = np.random.default_rng(st['seed'])
     ph = rng.uniform(0, 2 * np.pi, 3)
+    broken = k in ep['stack_h']
+    rim = ztop + (0.6 if broken else 0.0) * np.sin(4 * th + ph[0])
+    zs = np.append(levels[levels < rim.max() - 1e-6], rim.max())
+    TH, ZZ = np.meshgrid(th, zs)
     ang = (0.15 * np.sin(3 * TH + ph[0]) + 0.08 * np.sin(5 * TH + ph[1])
            + 0.05 * np.sin(9 * TH + ph[2]))
-    nz = fixed_noise((len(levels), nth), 40 + st['seed'], (2.0, 3.0), 0.10)
-    nz = np.stack([np.interp(zs, levels, column) for column in nz.T], axis=1)
-    nz = np.concatenate([nz, nz[:, :1]], axis=1)       # periodic seam
-    taper = 1.0 - 0.18 * (ZZ - zb) / max(st['h'], 1.0)
-    layer = 0.05 * np.sin(2 * np.pi * ZZ / 3.1)
-    R = st['r'] * (1 + ang + nz + layer) * taper
-    R -= 1.2 * np.exp(-((ZZ - 1.3) / 1.2) ** 2)          # notch
-    R = np.maximum(R, 0.6)
-    wob = 0.12 * st['r'] * np.array([np.sin((ZZ - zb) / 5.0 + ph[0]),
-                                     np.cos((ZZ - zb) / 7.0 + ph[1])])
-    P = np.stack([cx + wob[0] + R * np.cos(TH), cy + wob[1] + R * np.sin(TH), ZZ], -1)
+    noise = fixed_noise((len(levels), nth), 40 + st['seed'], (2.0, 3.0), 0.10)
+    noise = np.concatenate([noise, noise[:, :1]], axis=1)       # periodic seam
+
+    def surface(Z):
+        """Points and radius of the wall, Z: height for each row and angle."""
+        nz = np.stack([np.interp(z, levels, column) for z, column in zip(Z.T, noise.T)], axis=1)
+        taper = 1.0 - 0.18 * (Z - zb) / max(st['h'], 1.0)
+        layer = 0.05 * np.sin(2 * np.pi * Z / 3.1)
+        R = st['r'] * (1 + ang + nz + layer) * taper
+        R -= 1.2 * np.exp(-((Z - 1.3) / 1.2) ** 2)          # notch
+        R = np.maximum(R, 0.6)
+        wob = 0.12 * st['r'] * np.array([np.sin((Z - zb) / 5.0 + ph[0]),
+                                         np.cos((Z - zb) / 7.0 + ph[1])])
+        return np.stack([cx + wob[0] + R * np.cos(TH), cy + wob[1] + R * np.sin(TH), Z], -1), R
+
+    P, R = surface(ZZ)
     N = np.cross(np.gradient(P, axis=1), np.gradient(P, axis=0))
+    ZZ = np.minimum(ZZ, rim)            # rows above a broken rim end on it
+    P, _ = surface(ZZ)
     u0 = 510.0 + 70.0 * k
     arc = TH * st['r']
     UV = np.stack([(u0 + arc) / TEX_LEN, (ZZ - TEX_ZMIN) / (TEX_ZMAX - TEX_ZMIN)], -1)
@@ -198,23 +207,31 @@ def stack_geometry(k, st, ep, bed_z):
     # rough top cap (fan)
     ring = P[-1, :-1]
     cx_top, cy_top = ring[:, 0].mean(), ring[:, 1].mean()
-    top_noise = 0.6 * np.sin(4 * th[:-1] + ph[0]) if k in ep['stack_h'] else 0.0 * th[:-1]
-    ring = ring.copy()
-    ring[:, 2] += top_noise
-    centre = np.array([[cx_top, cy_top, ztop + (0.2 if k not in ep['stack_h'] else -0.3)]])
+    centre = np.array([[cx_top, cy_top, ztop + (-0.3 if broken else 0.2)]])
     V = np.vstack([centre, ring])
     F = np.array([[0, 1 + i, 1 + (i + 1) % nth] for i in range(nth)])
     Nc = np.tile([0, 0, 1.0], (len(V), 1))
     UVc = np.column_stack([(u0 + 10) / TEX_LEN + 0 * V[:, 0],
                            np.full(len(V), (ztop - 1 - TEX_ZMIN) / (TEX_ZMAX - TEX_ZMIN))])
     cap = tl.mesh_part(V, Nc, UVc, F)
-    # collapse-rubble is added to the ground; mean radius profile for GT
+    # collapse-rubble is added to the ground; mean radius profile for GT, up to
+    # the lowest part of the rim
+    whole = zs <= rim.min() + 1e-6
+    top_z = V[:, 2].max()
     info = dict(index=k, centre_xy=[float(cx), float(cy)], base_z=float(zb),
-                top_z=float(ztop), height_above_bed=float(h),
-                mean_radius_profile=dict(z=zs.tolist(), r=R.mean(axis=1).tolist()),
-                volume_m3=float(integrate.trapezoid(
-                    np.pi * (R[:, :-1] ** 2).mean(axis=1), zs)))
-    return [wall, cap], info
+                top_z=float(top_z), height_above_bed=float(top_z - zb - 1.5),
+                mean_radius_profile=dict(z=zs[whole].tolist(), r=R[whole].mean(axis=1).tolist()),
+                volume_m3=closed_volume([wall, cap], [cx, cy, zb]))
+    return [wall, cap], info, P
+
+
+def closed_volume(parts, foot):
+    """Volume between mesh parts and the horizontal plane through the point foot."""
+    volume = 0.0
+    for part in parts:
+        a, b, c = np.moveaxis(part['v'][part['f']] - foot, 1, 0)
+        volume += np.einsum('ij,ij->', a, np.cross(b, c)) / 6     # of a tetrahedron
+    return float(volume)
 
 
 def build_ground(ep, face):
@@ -278,6 +295,54 @@ def build_ground(ep, face):
         'talus': talus,
     }
     return X, Y, z.astype(np.float32), y_back, masks, stacks_xy
+
+
+def section(P, z):
+    """Outline (x, y) of a wall at the height z, P: its mesh grid."""
+    return np.array([[np.interp(z, P[:, j, 2], P[:, j, i]) for i in (0, 1)]
+                     for j in range(P.shape[1])])
+
+
+def inside_rock(X, Y, Z, Pf, stack_walls):
+    """Vertices of the ground that lie inside the cliff or a stack."""
+    from matplotlib.path import Path
+    inside = np.zeros(Z.shape, bool)
+    level = np.round(Z / 0.05).astype(int)
+    for P in [Pf, *stack_walls]:
+        near = (Y < P[..., 1].max() + DX) & (Z < P[..., 2].max())
+        if P is not Pf:
+            near &= (np.abs(X - P[..., 0].mean()) < 20) & (Y > P[..., 1].min() - DX)
+        for i in np.unique(level[near]):
+            outline = section(P, 0.05 * i)
+            if P is Pf:                 # closed on the land side
+                west, east = outline[0], outline[-1]
+                outline = np.vstack([outline, [X1 + 50, east[1]], [X1 + 50, Y0 - 50],
+                                     [X0 - 50, Y0 - 50], [X0 - 50, west[1]]])
+            at = near & (level == i)
+            inside[at] |= Path(outline).contains_points(np.column_stack([X[at], Y[at]]))
+    return inside
+
+
+def face_points(face):
+    """Points of the face on the grid of the offset map r(x, z)."""
+    xy = np.stack([face['xs'], face['yc']], -1) + face['rtab'][..., None] * face['n']
+    Z = np.broadcast_to(face['zabs'][:, None], face['rtab'].shape)
+    return np.concatenate([xy, Z[..., None]], -1)
+
+
+def lost_volume(Pa, Pb, lost):
+    """Rock between two positions of the face, given as grids (height, column) of
+    points. lost: cells to count, one less than columns."""
+    # area between neighbouring columns: half the cross product of the diagonals
+    d1, d2 = Pa[:, 1:] - Pb[:, :-1], Pa[:, :-1] - Pb[:, 1:]
+    area = 0.5 * (d1[..., 0] * d2[..., 1] - d1[..., 1] * d2[..., 0])
+    return float(area[lost].sum() * (Pa[1, 0, 2] - Pa[0, 0, 2]))
+
+
+def under_ground(P, Z):
+    """Points P (..., 3) below the ground raster Z."""
+    at = [(Y1 - P[..., 1]) / DX, (P[..., 0] - X0) / DX]
+    return P[..., 2] < ndimage.map_coordinates(Z, at, order=1, mode='nearest')
 
 
 def stack_beds():
@@ -464,17 +529,15 @@ def generate_epoch(e, ep, sea_state, beds):
     # --- cliff face + stacks (shared strata texture)
     cliff_texture(face, ep, os.path.join(mdir, 'cliff.png'))
     parts = tl.split_grid(Pf, Nf, UVf, None, block=256)
-    stack_info, stack_parts = [], []
+    stack_info, stack_parts, stack_walls = [], [], []
     for k, st in enumerate(STACKS):
-        p, info = stack_geometry(k, st, ep, beds[k])
+        p, info, P = stack_geometry(k, st, ep, beds[k])
         stack_parts += p
         stack_info.append(info)
+        stack_walls.append(P)
     nv, nt = tl.write_parts_obj(os.path.join(mdir, 'cliff.obj'), parts + stack_parts,
                                 'cliff.png')
-    cparts = tl.split_grid(Pf[::2, ::2], Nf[::2, ::2], None, None, block=256)
-    for k, st in enumerate(STACKS):
-        p, _ = stack_geometry(k, st, ep, beds[k])
-        cparts += p
+    cparts = tl.split_grid(Pf[::2, ::2], Nf[::2, ::2], None, None, block=256) + stack_parts
     ccnv, ccnt = tl.write_parts_obj(os.path.join(mdir, 'cliff_collision.obj'), cparts)
     print(f'  cliff   {nv} v / {nt} t   (collision {ccnt} t)')
 
@@ -505,7 +568,9 @@ def generate_epoch(e, ep, sea_state, beds):
                    comment=f'{ep["label"]}. Synthetic ~30 m sea cliff with notch, caves, '
                            'stacks, wave-cut platform (cf. proposal Fig. 1).')
 
-    # --- ground truth
+    # --- ground truth; no sensor sees ground inside the rock or rock under the ground
+    visible_g = keep_g & ~inside_rock(X, Y, Zg, Pf, stack_walls)
+    rock = np.vstack([Pf.reshape(-1, 3), *[part['v'] for part in stack_parts]])
     info = {
         'world': world, 'epoch': e, 'epoch_params': ep,
         'frame': 'Gazebo world ENU (x east, y north, z up), metres; z=0 still water',
@@ -514,7 +579,8 @@ def generate_epoch(e, ep, sea_state, beds):
         'face_param': 'P = (x, y_c(x)) + r(x,z) * n(x); arrays in *_face.npz',
         'ground_grid': {'dx_m': DX, 'x_west_m': X0, 'y_north_m': Y1,
                         'note': 'z[row,col] at x=x_west+col*dx, y=y_north-row*dx; '
-                                'valid where mask_valid (seaward of the cliff base)'},
+                                'mask_valid: cells of the mesh, mask_visible: those '
+                                'outside the rock of the cliff and the stacks'},
         'plateau_grid': 'same grid as ground; valid where mask_valid (landward of top edge)',
         'meshes': f'vrx_gz/models/{name}/meshes/{{ground,plateau,cliff}}.obj '
                   '(exact simulated geometry)',
@@ -522,18 +588,17 @@ def generate_epoch(e, ep, sea_state, beds):
     base = os.path.join(GT, world)
     with open(base + '.json', 'w') as f:
         json.dump(info, f, indent=2)
-    np.savez_compressed(base + '_ground.npz', z=Zg, mask_valid=keep_g,
+    np.savez_compressed(base + '_ground.npz', z=Zg, mask_valid=keep_g, mask_visible=visible_g,
                         **{f'mask_{k}': v for k, v in gmasks.items()})
     np.savez_compressed(base + '_plateau.npz', z=np.where(keep_p, Zp, np.nan).astype(np.float32),
                         mask_valid=keep_p)
     np.savez_compressed(base + '_face.npz', x=face['xs'], z=face['zabs'],
                         r=face['rtab'].astype(np.float32), z_top=face['ztop'],
                         y_c=face['yc'], normal=face['n'])
-    pts = np.vstack([Pg[keep_g].reshape(-1, 3), Pp[keep_p].reshape(-1, 3),
-                     Pf.reshape(-1, 3), *[part['v'] for part in stack_parts]])
+    pts = np.vstack([Pg[visible_g], Pp[keep_p], rock[~under_ground(rock, Zg)]])
     np.savez_compressed(base + '_mesh_points.npz', xyz=pts.astype(np.float32))
     save_overview(base + '.png', world, ep, Zg, keep_g, Zp, keep_p, face, stack_info)
-    return dict(Zg=Zg, keep_g=keep_g, face=face, stacks=stack_info)
+    return dict(Zg=Zg, visible_g=visible_g, face=face, stacks=stack_info)
 
 
 def save_overview(path, world, ep, Zg, keep_g, Zp, keep_p, face, stacks):
@@ -570,19 +635,22 @@ def change_products(res):
     for a, b in [(0, 1), (1, 2), (0, 2)]:
         A, B = res[a], res[b]
         key = f'cliff_change_epoch{a}_to_epoch{b}'
+        # NaN where one of the surveys cannot see the surface
+        Pa, Pb = face_points(A['face']), face_points(B['face'])
         valid = A['face']['zabs'][:, None] <= np.minimum(A['face']['ztop'], B['face']['ztop'])[None, :]
+        valid &= ~under_ground(Pa, A['Zg']) & ~under_ground(Pb, B['Zg'])
         dr = np.where(valid, B['face']['rtab'] - A['face']['rtab'], np.nan)
-        both = A['keep_g'] & B['keep_g']
+        both = A['visible_g'] & B['visible_g']
         dz = np.where(both, B['Zg'] - A['Zg'], np.nan)
         np.savez_compressed(os.path.join(GT, key + '.npz'), face_dr=dr.astype(np.float32),
                             face_x=A['face']['xs'], face_z=A['face']['zabs'],
                             ground_dz=dz.astype(np.float32))
-        cell = FACE_DS * (FACE_DZ / 2)
+        lost = (dr[:, 1:] + dr[:, :-1]) / 2 < -0.02
         stacks = [{'index': i, 'height_change_m': sb['height_above_bed'] - sa['height_above_bed'],
                    'volume_change_m3': sb['volume_m3'] - sa['volume_m3']}
                   for i, (sa, sb) in enumerate(zip(A['stacks'], B['stacks']))]
         summary[key] = {
-            'face_retreat_volume_m3': float(-np.nansum(np.where(dr < -0.02, dr, 0)) * cell),
+            'face_retreat_volume_m3': lost_volume(Pa, Pb, lost),
             'face_max_retreat_m': float(-np.nanmin(dr)),
             'ground_deposition_m3': float(np.nansum(np.where(dz > 0.02, dz, 0)) * DX * DX),
             'ground_erosion_m3': float(-np.nansum(np.where(dz < -0.02, dz, 0)) * DX * DX),
