@@ -107,8 +107,11 @@ def launch(context, known_arguments):
         water['salinity'] = 0.0 if world.startswith('claytor_lake') else 20.0
 
     transects = cfg('transects')
-    if transects == 'auto':
-        transects = os.path.join(share, 'config', f"{world.split('_')[0]}_survey_transects.yaml")
+    if transects == 'auto':     # lines of this world or of all its epochs
+        transects = os.path.join(share, 'config', f'{world}_survey_transects.yaml')
+        if not os.path.exists(transects):
+            group = world.split('_')[0]
+            transects = os.path.join(share, 'config', f'{group}_survey_transects.yaml')
     if transects not in ('', 'plan'):
         transects = os.path.abspath(os.path.expanduser(transects))
         shutil.copy(transects, os.path.join(log_dir, 'transects.yaml'))

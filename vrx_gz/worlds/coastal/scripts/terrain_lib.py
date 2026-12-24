@@ -384,6 +384,18 @@ def local_tm_proj(lat0, lon0):
             '+ellps=WGS84 +units=m +no_defs')
 
 
+def generated_worlds(gt_dir):
+    """Names of the worlds with ground truth, also of those made with --name."""
+    names = []
+    for file in sorted(os.listdir(gt_dir)):
+        if file.endswith('.json'):
+            with open(os.path.join(gt_dir, file)) as f:
+                info = json.load(f)
+            if 'world' in info:
+                names.append(info['world'])
+    return names
+
+
 def save_ground_truth(gt_dir, name, Z, dx, x_west, y_north, lat0, lon0,
                       meta=None, masks=None):
     os.makedirs(gt_dir, exist_ok=True)

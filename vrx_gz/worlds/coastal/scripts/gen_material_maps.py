@@ -30,6 +30,7 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import terrain_lib as tl  # noqa: E402
 from gen_synthetic import GT, VRX_GZ, fixed_noise  # noqa: E402
 
 TABLE = os.path.join(VRX_GZ, 'config', 'coastal_materials.yaml')
@@ -95,7 +96,7 @@ def save(world, kind, outside, preview, **arrays):
     print(f'  {world}: {counts}')
 
 
-def ocean_view(world='ocean_view_norfolk'):
+def ocean_view(world):
     z = load(f'{world}.npz')['z'].astype(float)
     cls = by_elevation(z)
     info = json.load(open(os.path.join(GT, f'{world}.json')))
@@ -117,7 +118,7 @@ def nbs(world):
     save(world, 'dem', MATS['sand_seabed'], cls, z=z.astype(np.float32), cls=cls)
 
 
-def lake(world='claytor_lake_calm'):
+def lake(world):
     d = load(f'{world}.npz')
     z = d['z'].astype(float)
     cls = np.full(z.shape, MATS['grass'], np.uint8)
@@ -160,9 +161,9 @@ def cliff(world):
          plateau_valid=pd['mask_valid'])
 
 
+# Any other world comes from gen_ocean_view.py
 WORLDS = {
     'claytor_lake_calm': lake,
-    'ocean_view_norfolk': ocean_view,
     **{f'nbs_surf_epoch{e}': nbs for e in range(3)},
     **{f'cliff_coast_epoch{e}': cliff for e in range(3)},
 }
@@ -171,13 +172,10 @@ WORLDS = {
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--worlds', nargs='*', default=list(WORLDS))
+    p.add_argument('--worlds', nargs='*', default=tl.generated_worlds(GT),
+                   help='default: all worlds with ground truth')
     for w in p.parse_args().worlds:
-        fn = WORLDS[w]
-        if fn in (lake, ocean_view):
-            fn()
-        else:
-            fn(w)
+        WORLDS.get(w, ocean_view)(w)
 
 
 if __name__ == '__main__':

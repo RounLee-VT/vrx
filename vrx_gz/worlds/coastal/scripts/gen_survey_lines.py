@@ -3,7 +3,8 @@
 
 The lines are straight and parallel and the same in every epoch of a world.
 Each one is shortened to the part where the water is deep enough in all epochs
-for the vessel with its sonar pole, also at low tide.
+for the vessel with its sonar pole, also at low tide. Worlds made with
+gen_ocean_view.py --name get lines from north to south over their whole terrain.
 
 Usage:  python3 gen_survey_lines.py     (after the terrain of the worlds)
 """
@@ -13,6 +14,8 @@ import os
 
 import numpy as np
 from scipy import ndimage
+
+import terrain_lib as tl
 
 VRX_GZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 CONFIG = os.path.join(VRX_GZ, 'config')
@@ -57,12 +60,12 @@ def load_bed(world):
 
 
 def highest_bed(beds, x, y):
-    """Highest ground at the positions x, y over all epochs."""
+    """Highest ground at the positions x, y over all epochs, inf beside the terrain."""
     out = np.full(np.shape(x), -np.inf)
     for z, x0, y0, dx in beds:
         # order 0: a cell counts in full, and inf does not spread as NaN
         out = np.maximum(out, ndimage.map_coordinates(
-            z, [(y0 - y) / dx, (x - x0) / dx], order=0, mode='nearest'))
+            z, [(y0 - y) / dx, (x - x0) / dx], order=0, mode='constant', cval=np.inf))
     return out
 
 
@@ -87,8 +90,20 @@ def deep_part(beds, axis, ends, across):
     return (along[first], along[last]) if last > first else None
 
 
+def site_survey(world):
+    """Entry like those of SURVEYS for a world made with gen_ocean_view.py --name:
+    lines every 50 m that stay 25 m away from the edge of the terrain."""
+    z, x0, y0, dx = load_bed(world)
+    x1, y1 = x0 + dx * (z.shape[1] - 1), y0 - dx * (z.shape[0] - 1)
+    return [world], 'y', (y0 - 25, y1 + 25), (x0 + 25, x1 - 25, 50), \
+        'Survey lines from north to south'
+
+
 def main():
-    for name, (worlds, axis, ends, (low, high, spacing), title) in SURVEYS.items():
+    known = [world for survey in SURVEYS.values() for world in survey[0]]
+    sites = {w: site_survey(w) for w in tl.generated_worlds(GT) if w not in known}
+    for name, survey in {**SURVEYS, **sites}.items():
+        worlds, axis, ends, (low, high, spacing), title = survey
         missing = [w for w in worlds if not os.path.exists(os.path.join(GT, f'{w}.json'))]
         if missing:
             print(f'[{name}] skipped, no ground truth for {missing}')

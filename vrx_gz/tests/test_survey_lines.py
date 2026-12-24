@@ -41,6 +41,13 @@ def test_enough_water_on_the_other_routes_of_the_example():
         assert lowest_water('cliff', offset) >= 1.0
 
 
+def test_lines_end_at_the_edge_of_the_terrain():
+    beds = [(np.full((101, 101), -10.0), -50.0, 50.0, 1.0)]     # 100 m x 100 m, 10 m deep
+    part = gen_survey_lines.deep_part(beds, 'y', (80, -80), 0.0)
+    assert part == pytest.approx((42.0, -42.0))
+    assert gen_survey_lines.deep_part(beds, 'y', (80, -80), 48.0) is None
+
+
 def test_every_run_is_done_with_every_seed():
     runs = read_runs(EXPERIMENTS, ARGUMENTS)
     names = {name.rsplit('_seed', 1)[0] for name in runs}

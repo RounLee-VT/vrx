@@ -62,9 +62,14 @@ def fetch_dem(bounds, res, cache):
         src_path = '/vsicurl/' + TILE_URL
     print(f'reading {src_path}')
     with rasterio.open(src_path) as src:
+        left, bottom, right, top = src.bounds
+        if w < left or s < bottom or e > right or n > top:
+            raise SystemExit('--bounds reach beyond the DEM tile, W S E N: '
+                             f'{left:.4f} {bottom:.4f} {right:.4f} {top:.4f}')
         pad = 0.002
         win = from_bounds(w - pad, s - pad, e + pad, n + pad, src.transform)
-        win = win.round_offsets().round_lengths()
+        # read() crops the window to the tile, window_transform() does not
+        win = win.round_offsets().round_lengths().crop(src.height, src.width)
         data = src.read(1, window=win).astype(np.float32)
         src_tr = src.window_transform(win)
         nodata = src.nodata

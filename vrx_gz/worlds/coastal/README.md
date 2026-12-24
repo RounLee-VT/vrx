@@ -398,6 +398,8 @@ Rebuild `vrx_gz` afterwards so the assets are installed.
 
 * `--water-level` is in NAVD88 metres. Use it to simulate tide stage: the DEM
   is shifted so that level becomes z = 0.
+* `--name` keeps the other worlds and makes a new one. The two scripts after it
+  find it by its ground truth; its survey lines run from north to south, 50 m apart.
 * `--bounds` can point at any area covered by the same CUDEM tile. For
   another Chesapeake Bay tile, change `TILE_URL` (tile list:
   https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/urllist8483.txt).
