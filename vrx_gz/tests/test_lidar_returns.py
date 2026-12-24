@@ -58,12 +58,12 @@ class LidarReturnTests(unittest.TestCase):
         self.assertTrue(np.allclose(signal_db, 10 * np.log10(0.4 * cos_i / r**2)))
 
     def test_detection_limit(self):
-        points = np.array([[99.0, 0, 0], [101.0, 0, 0]])
-        facing = np.tile([1.0, 0, 0], (2, 1))
-        self.assertEqual(returns(points, 0.10, facing)[3].tolist(), [True, False])
-        self.assertEqual(returns(points, 0.40, facing)[3].tolist(), [True, True])
-        kept = returns(points, 0.10, facing, min_reflectivity=0.0)[3]
-        self.assertEqual(kept.tolist(), [True, True])
+        """OS1 with 2048 columns: 0.84 x 90 m for a 10 % and 0.84 x 170 m for an 80 % target."""
+        points = np.array([[75.0, 0, 0], [77.0, 0, 0], [142.0, 0, 0], [145.0, 0, 0]])
+        facing = np.tile([1.0, 0, 0], (4, 1))
+        self.assertEqual(returns(points, 0.10, facing)[3].tolist(), [True, False, False, False])
+        self.assertEqual(returns(points, 0.80, facing)[3].tolist(), [True, True, True, False])
+        self.assertTrue(returns(points, 0.10, facing, min_reflectivity=0.0)[3].all())
 
     def test_fallback_to_dem_normal_in_world_frame_then_default(self):
         point = np.array([[10.0, 0, 0]])

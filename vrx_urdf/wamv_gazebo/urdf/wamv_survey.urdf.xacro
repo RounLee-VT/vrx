@@ -3,7 +3,7 @@
   Survey vessel for coastal mapping tests. Hull, drag, sensor positions and
   power come from a file in urdf/vessels/: wamv16 (default) or blueboat.
 
-  Sensors: 3D LiDAR (level), Omniscan 3D 450 SS sonar, IMU, GPS, front camera.
+  Sensors: Ouster OS1-64 LiDAR (level), Omniscan 3D 450 SS sonar, IMU, GPS, front camera.
   Except for the camera they have no noise here: the nodes of vrx_gz add it
   (lidar_sim, omniscan3d_sim, imu_sim, gnss_sim), the same for the same seed.
 
@@ -35,7 +35,7 @@
   <xacro:arg name="current_seed" default="1"/>
 
   <!-- Survey sensor parameters -->
-  <xacro:arg name="lidar_type" default="16_beam"/>          <!-- 16_beam | 32_beam -->
+  <xacro:arg name="lidar_type" default="os1_64"/>           <!-- os1_64 | 16_beam | 32_beam -->
   <xacro:arg name="sonar_fan_deg" default="150"/>
   <xacro:arg name="sonar_fan_rays" default="1501"/>         <!-- 0.1 deg -->
   <xacro:arg name="sonar_along_track_deg" default="1.6"/>
@@ -88,7 +88,7 @@
   <!-- Every step of the physics -->
   <xacro:wamv_imu name="imu_wamv" x="${sensors['imu'][0]}" y="${sensors['imu'][1]}" z="${sensors['imu'][2]}"
     update_rate="250" noise="false"/>
-  <!-- Level mount (pitch 0) so the +/-15 deg fan covers shoreline and cliffs.
+  <!-- Level mount (pitch 0) so the +/-21.2 deg fan covers shoreline and cliffs.
        Five 50-Hz snapshots form one time-sliced 10-Hz raw sweep in lidar_sim. -->
   <xacro:lidar name="lidar_wamv" type="$(arg lidar_type)" x="${sensors['lidar'][0]}" y="${sensors['lidar'][1]}"
     z="${sensors['lidar'][2]}" R="0" P="0" Y="0" post_z_from="${deck}" update_rate="50"

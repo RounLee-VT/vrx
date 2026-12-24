@@ -202,7 +202,7 @@ def launch(context, known_arguments):
                          'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
                          'self_box_max': [float(v) for v in vessel['sensors']['self_box'][1]],
                          'time_offset': conditions['time_offset']['lidar'],
-                         'range_noise': 0.0 if cfg('urdf') else 0.01,
+                         'range_noise': [0.0, 0.0] if cfg('urdf') else [0.005, 0.03],
                          'seed': seed, 'scan_mode': lidar_scan_mode}]))
         gnss = dict(conditions['gnss'])
         gnss['outages'] = json.dumps(gnss.get('outages', []))

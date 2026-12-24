@@ -28,9 +28,13 @@ def feed(assembler, stamp, filtered=True, dtype=DTYPE):
 
 class RollingScanTests(unittest.TestCase):
     def test_sectors_cover_every_column_once(self):
-        for width in (1875, 2187):                      # 16- and 32-beam LiDAR
+        for width in (2052, 1875, 2187):                # OS1-64, 16 and 32 beams
             used = np.concatenate([np.arange(*sector_columns(width, i, 5)) for i in range(5)])
-            self.assertTrue(np.array_equal(used, np.arange(width)))
+            self.assertTrue(np.array_equal(np.sort(used), np.arange(width)))
+
+    def test_the_sweep_turns_clockwise_from_the_back(self):
+        middle = [np.mean(sector_columns(2052, i, 5)) / 2052 * 360 - 180 for i in range(5)]
+        self.assertTrue(np.allclose(middle, [144, 72, 0, -72, -144], atol=0.2))
 
     def test_sequential_returns_actual_snapshot_times(self):
         a = RollingScanAssembler(slices=5, sensor_rate_hz=50)
@@ -38,7 +42,7 @@ class RollingScanTests(unittest.TestCase):
         self.assertEqual(results[:4], [None] * 4)
         header, raw, filtered = results[4]
         self.assertEqual(header.stamp, 0.0)             # stamp of the first snapshot
-        self.assertTrue(np.array_equal(raw['column'], np.arange(WIDTH)))
+        self.assertEqual(raw['column'].tolist(), [8, 9, 6, 7, 4, 5, 2, 3, 0, 1])
         self.assertTrue(np.allclose(raw['time'], np.repeat(np.arange(5)*0.02, 2)))
         self.assertTrue(np.array_equal(raw, filtered))
         self.assertEqual((a.dropped_incomplete, a.missed_snapshots), (0, 0))

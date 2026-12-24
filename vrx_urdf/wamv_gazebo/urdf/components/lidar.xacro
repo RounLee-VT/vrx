@@ -29,5 +29,21 @@
                            min_vertical_angle="-0.186"
                            max_vertical_angle="0.54"/>
     </xacro:if>
+    <xacro:if value="${type == 'os1_64'}">
+      <!-- Ouster OS1-64 (Rev7) with 2048 columns. From 2052 columns on Gazebo renders
+           depth maps with 1024 instead of 512 pixels per 90 deg, which halves the
+           errors of the ray directions. The last column is one step before the first. -->
+      <xacro:wamv_3d_lidar name="${name}"
+                           x="${x}" y="${y}" z="${z}"
+                           R="${R}" P="${P}" Y="${Y}"
+                           post_Y="${post_Y}" post_z_from="${post_z_from}"
+                           update_rate="${update_rate}" noise_stddev="${noise_stddev}"
+                           vertical_lasers="64"
+                           samples="2052"
+                           max_angle="${pi * (1 - 2 / 2052)}"
+                           min_vertical_angle="${-radians(21.2)}"
+                           max_vertical_angle="${radians(21.2)}"
+                           max_range="155"/>
+    </xacro:if>
   </xacro:macro>
 </robot>

@@ -1,6 +1,6 @@
 # Surface materials used to synthesise LiDAR intensity and sonar backscatter.
 #
-# lidar_reflectivity: diffuse reflectance at ~905 nm (0-1). Representative
+# lidar_reflectivity: diffuse reflectance at 865 to 905 nm (0-1). Representative
 #   values for these surface types (dry quartz sand ~0.4-0.5, green vegetation
 #   ~0.4-0.5 on the NIR plateau, wet surfaces roughly half of dry, dark algae /
 #   mud ~0.1). Approximate - tune against real sensor data.

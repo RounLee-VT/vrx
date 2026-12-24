@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Simulated spinning LiDAR: time-sliced sweeps with material-dependent returns.
+"""Simulated Ouster OS1-64: time-sliced sweeps with material-dependent returns.
 
 Gazebo renders full 360-degree snapshots at 50 Hz. Five successive snapshots
-contribute one 72-degree sector each to an uncompensated 10-Hz sweep
-(vrx_gz/rolling_scan.py). Both output clouds share the sweep header and the
-per-point ``time`` field (seconds since header.stamp); neither is deskewed.
+contribute one 72-degree sector each to an uncompensated 10-Hz sweep, clockwise
+from the back like the device (vrx_gz/rolling_scan.py). Both output clouds share
+the sweep header and the per-point ``time`` field (seconds since header.stamp);
+neither is deskewed.
 
   points           every ray return with range noise, including the seabed seen
                    through the water: VRX LiDARs ignore the wave visual
@@ -35,9 +36,11 @@ from vrx_gz.lidar_returns import grid_normals, surface_returns
 from vrx_gz.rolling_scan import RollingScanAssembler
 from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds, shift_stamp
 
-# A snapshot is ~1 MB, sent as many DDS fragments. With best effort one lost
-# fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived.
+# A snapshot is ~4 MB, sent as many DDS fragments. With best effort one lost
+# fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived at 1 MB.
 SNAPSHOT_QOS = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+
+FAR = 143.0         # range of the OS1 on an 80 % target with 2048 columns [m]
 
 RAW_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'intensity', 'ring', 'time'],
@@ -68,9 +71,10 @@ class LidarSim(Node):
         p('self_frame', 'wamv/wamv/base_link')
         p('self_box_min', [-2.7, -1.4, -0.6])
         p('self_box_max', [2.7, 1.4, 2.25])
-        p('range_noise', 0.01)                 # [m] (1 sigma)
+        p('range_noise', [0.005, 0.03])        # near and at FAR [m] (1 sigma)
         p('reflectivity_noise', 0.05)          # relative (1 sigma)
-        p('detection_ref_range', 100.0)
+        p('detection_ref_range', 76.0)         # a 10 % target is just detected [m]
+        p('detection_falloff', 3.27)           # and an 80 % target at FAR
         p('detection_min_reflectivity', 0.10)  # 0 keeps every return
         p('default_incidence_cos', 0.7)
         p('seed', 1)
@@ -150,7 +154,8 @@ class LidarSim(Node):
         valid = np.any(P != 0.0, axis=-1)
         rng = np.random.default_rng([*b'lidar', self.g('seed'), round(1000 * stamp)])
         ranges = np.linalg.norm(P[valid], axis=-1, keepdims=True)
-        P[valid] *= 1.0 + rng.normal(0.0, self.g('range_noise'), ranges.shape) / ranges
+        sigma = np.interp(ranges, [0.0, FAR], self.g('range_noise'))
+        P[valid] *= 1.0 + rng.normal(0.0, sigma) / ranges
         normals, has_normal = grid_normals(P, valid)
         grid, P, valid, normals, has_normal = (
             a[:, 1:-1] for a in (grid, P, valid, normals, has_normal))
@@ -192,7 +197,7 @@ class LidarSim(Node):
         intensity, signal_db, material, detected = surface_returns(
             P[keep], normals[keep], has_normal[keep], rot, trans, self.materials, rng,
             noise=g('reflectivity_noise'), ref_range=g('detection_ref_range'),
-            min_reflectivity=g('detection_min_reflectivity'),
+            falloff=g('detection_falloff'), min_reflectivity=g('detection_min_reflectivity'),
             default_cos=g('default_incidence_cos'))
         out = np.zeros(int(detected.sum()), dtype=FILTERED_DTYPE)
         out['x'], out['y'], out['z'] = P[keep][detected].T

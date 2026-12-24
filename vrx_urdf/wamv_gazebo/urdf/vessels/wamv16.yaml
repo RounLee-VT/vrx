@@ -40,8 +40,8 @@ control:              # path_follower
   yaw_rate: 0.4       # largest one in turns [rad/s]
 
 sensors:              # positions [m]
-  # 2.3 m mast: at 1.8 m the -15 deg beams of the LiDAR hit the deck CPU cases
-  # (~19 % of returns, blocking the aft view).
+  # 2.3 m mast: all beams of the LiDAR pass over the vessel. At 1.8 m beams of
+  # -15 deg hit the deck CPU cases (~19 % of returns, blocking the aft view).
   lidar: [0.7, 0.0, 2.3]
   camera: [0.75, 0.3, 1.5]
   camera_pitch_deg: 15.0

@@ -14,10 +14,11 @@ def sector_columns(width, index, count):
     """Half-open range of scan columns covered by azimuth sector `index`.
 
     Snapshot columns run from -pi to +pi at a constant step, so consecutive
-    column blocks are consecutive azimuth sectors."""
+    column blocks are consecutive azimuth sectors. The sweep begins at the back
+    and turns clockwise seen from above, like an Ouster: last columns first."""
     if count < 1 or not 0 <= index < count:
         raise ValueError("Invalid sector index/count")
-    return index * width // count, (index + 1) * width // count
+    return width - (index + 1) * width // count, width - index * width // count
 
 
 class RollingScanAssembler:

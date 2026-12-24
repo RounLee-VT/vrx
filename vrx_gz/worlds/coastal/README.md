@@ -147,14 +147,14 @@ the sensors, and `points_filtered` stays empty.
 | Size, mass with sensors | 4.9 m, 283 kg | 1.2 m, 26.4 kg |
 | Origin of the values | hull and drag of VRX, drag ahead measured on the water | published size, mass and power of the Blue Robotics BlueBoat, drag identified on the water |
 | LiDAR above the water | 2.2 m | 0.6 m: sees a flat beach only from close by |
-| Battery, hotel load | 5000 Wh, 100 W (assumed) | 532 Wh, 43 W |
+| Battery, hotel load | 5000 Wh, 100 W (assumed) | 532 Wh, 51 W |
 
 Values without a source are marked as assumed in the files. Added mass and the
 loss of thrust with speed are not modelled.
 
 | Sensor | ROS topic |
 |---|---|
-| 3D LiDAR 16 beams ±15°, 10 Hz sweeps | `/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered` (above water, no self-hits, per-point `time`), `.../points` (raw) |
+| LiDAR Ouster OS1-64: 64 beams ±21.2°, 2052 columns, 10 Hz sweeps | `/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered` (above water, no self-hits, per-point `time`), `.../points` (raw) |
 | Omniscan 3D 450 SS, ≤ 20 Hz | `/wamv/sensors/sonars/omniscan3d/points`, `.../os3d_point_set` and `.../end_ping_info` (packets of the device), `.../channels` with `sonar_channels:=true` |
 | IMU 250 Hz | `/wamv/sensors/imu/imu/data` |
 | GNSS 5 Hz | `/wamv/sensors/gps/gps/fix`, `.../fix_mode` |
@@ -167,45 +167,63 @@ transform, so every sensor frame resolves in `world`.
 ## Sensor models
 
 **LiDAR** (`lidar_sim.py`). Use the topic `points_filtered` rather than the raw cloud.
+It is an Ouster OS1-64 of revision 7 in the mode 2048x10
+([data sheet](https://data.ouster.io/downloads/datasheets/datasheet-rev7p1-v3p2-os1.pdf)).
+For another LiDAR change `components/lidar.xacro` and the parameters of `lidar_sim`.
 
 * **Sweep timing:** Gazebo renders full 360° snapshots at 50 Hz. Five
-  successive snapshots contribute one 72° sector each to a 10 Hz sweep, so the
-  cloud contains real motion distortion. `time` is the offset of each point
-  from `header.stamp` (0–80 ms in 20 ms steps); nothing is deskewed. Motion
-  within a sector is not modelled. `lidar_scan_mode:=instantaneous` gives
-  undistorted sweeps (`time` = 0). The raw `points` topic has the same timing.
-* **Lost snapshots:** a snapshot is ~1 MB, so `lidar_sim` subscribes with
-  RELIABLE QoS (with best effort only 25–33 of the 50 Hz arrived). The node logs
-  missed snapshots every 5 s; they make a sweep longer, `time` stays correct.
+  successive snapshots contribute one 72° sector each to a 10 Hz sweep, clockwise
+  from the back like the OS1, so the cloud contains real motion distortion.
+  `time` is the offset of each point from `header.stamp` (0–80 ms in 20 ms
+  steps); nothing is deskewed. Motion within a sector is not modelled.
+  `lidar_scan_mode:=instantaneous` gives undistorted sweeps (`time` = 0). The raw
+  `points` topic has the same timing.
+* **Lost snapshots:** a snapshot is ~4 MB, so `lidar_sim` subscribes with
+  RELIABLE QoS (with best effort only 25–33 of the 50 Hz arrived at 1 MB). The
+  node logs missed snapshots every 5 s; they make a sweep longer, `time` stays
+  correct.
 * **Through-water returns:** VRX GPU LiDARs ignore the wave visual (visibility
   mask 7), so raw beams pass through the water and return the seabed; in the
-  cliff world this is 55–75 % of the points. A real near-IR LiDAR gets no such
+  cliff world this is 80–90 % of the points. A real near-IR LiDAR gets no such
   returns. The node removes points below the still-water level, using the TF at
   the scan time.
-* **Own vessel:** hits inside a crop box around the hull are removed.
+* **Own vessel:** hits inside a crop box around the hull are removed. Where the OS1
+  sits on the two vessels, all its beams pass over the hull.
 * **Intensity:** Gazebo's intensity channel is always 0 here: it only
   supports one `laser_retro` value per visual, and each terrain is a single
   mesh. The node therefore synthesises
   `intensity = 100 · ρ(material) · cos θᵢ · (1 + 5 % noise)`, on a
-  Velodyne-style calibrated scale where 0–100 covers diffuse targets.
-  * ρ is the ~905 nm reflectivity of the point's material, looked up in the
+  calibrated scale where 0–100 covers diffuse targets. The driver of Ouster calls
+  this value `reflectivity`; its `intensity` is the received signal.
+  * ρ is the near-infrared reflectivity of the point's material, looked up in the
     world's material map.
   * θᵢ is the incidence angle, from the scan-grid surface normal, falling
     back to the ground-truth DEM normal for grazing terrain hits.
-* **Detection limit:** returns with `ρ·cos θᵢ·(100 m / r)² < 0.10` are
-  dropped, i.e. a 10 % target is detected out to 100 m. Dark or grazing
-  surfaces therefore drop out at long range. To keep every return:
+* **Detection limit:** returns with `ρ·cos θᵢ·(76 m / r)^3.27 < 0.10` are
+  dropped, so dark or grazing surfaces are missing at long range. A 10 % target
+  is detected out to 76 m, an 80 % target out to 143 m. The data sheet gives 90 m
+  and 170 m in full sunlight with 1024 columns; with 2048 columns the range is
+  [0.84 times as long](https://docs.ouster.com/sensor-docs/docs/sensor-features/sensor-performance)
+  (estimate of Ouster). Dry rock (40 %) is seen up to 116 m away, wet rock (20 %)
+  up to 94 m. To keep every return:
   `ros2 param set /lidar_sim detection_min_reflectivity 0.0`.
-* **Range accuracy:** compared with exact ray casting of the cliff mesh at the
-  ground-truth pose, the median error normal to the surface grows from 1.3 cm
-  (0–20 m) to 4.0 cm (90–130 m), without directional bias. The range noise that
-  the node adds is only 1 cm (`range_noise`); the rest comes from Gazebo's GPU ray
-  rendering. It is the error floor of any map built from these clouds. A ray reads
-  the nearest pixel of depth maps with 512 pixels per 90°, up to 0.11° beside it;
-  more than 2048 samples per turn (instead of 1875) give 1024 pixels, the maximum.
+* **Range noise:** 0.5 cm near the sensor to 3 cm at 143 m (1 σ, `range_noise`).
+  These are the limits in the data sheet; the linear increase between them is
+  assumed.
+* **Rendering error:** compared with exact ray casting of the cliff mesh at the
+  ground-truth pose, the median error normal to the surface before the range noise
+  grows from 0.6 cm (0–20 m) to 2.6 cm (90–130 m), without directional bias. It is
+  the error floor of any map built from these clouds. A ray reads the nearest pixel
+  of depth maps with 1024 pixels per 90°, up to 0.056° beside it. Up to 2051 columns
+  Gazebo uses only 512 pixels, with twice the error; therefore 2052 and not 2048.
+* **Not modelled:** second returns, the width of the beam (0.18°), a constant range
+  error (up to 2.5 cm in the data sheet) and the different azimuths of the beams in
+  one column.
 * **Output fields:** `x y z intensity ring material time signal_db`.
   `signal_db = 10 log10(ρ cos θᵢ / r²)` is the range-dependent return
-  strength, and `material` is a ground-truth label.
+  strength, and `material` is a ground-truth label. The driver of Ouster has other
+  fields: the time is `t` in ns, and `ring` counts from the highest beam down (here
+  from the lowest up).
 
 **Material maps.** `vrx_gz/worlds/coastal/scripts/gen_material_maps.py`
 builds `ground_truth/<world>_materials.npz/.png` from the exported masks and
@@ -304,8 +322,9 @@ per run and the seeds, so that runs can be compared in pairs. Each run gets its
 own recording and log, and `summary.csv` lists status, missing topics, duration,
 distance, energy and the true distance from the lines. The same command continues
 an interrupted batch: runs that did not finish are repeated, and their old
-recordings are kept under another name. One survey needs about 4 CPU cores and
-1.1 GB of graphics memory and runs in real time.
+recordings are kept under another name. One survey needs about 5 CPU cores and
+1 GB of graphics memory. With 28 cores one or two at once run in real time, three
+at 0.8 times real time; the data do not depend on it.
 
 ## RViz
 

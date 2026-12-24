@@ -5,10 +5,10 @@ per-visual laser_retro value (0 here). The return strength is synthesised from
 the surface material and the incidence angle theta_i:
 
   intensity = 100 * rho(material) * cos(theta_i) * (1 + noise)
-      Velodyne-style calibrated reflectivity, 0-100 for diffuse targets.
-  detected  = rho * cos(theta_i) * (ref_range / r)^2 >= min_reflectivity
-      By default a 10 % target is detected out to 100 m, so dark or grazing
-      surfaces drop out at long range.
+      Calibrated reflectivity as of Ouster and Velodyne, 0-100 for diffuse targets.
+  detected  = rho * cos(theta_i) * (ref_range / r)^falloff >= min_reflectivity
+      The defaults are those of an Ouster OS1 with 2048 columns at 10 Hz in full
+      sunlight: a 10 % target is detected out to 76 m, an 80 % target out to 143 m.
   signal_db = 10 log10(rho * cos(theta_i) / r^2)
 
 rho comes from the world's material map (vrx_gz/coastal_materials.py,
@@ -51,7 +51,7 @@ def grid_normals(P, valid, rel_tol=0.1, abs_tol=0.5):
 
 
 def surface_returns(points, normals, has_normal, rot, trans, materials, rng,
-                    noise=0.05, ref_range=100.0, min_reflectivity=0.10,
+                    noise=0.05, ref_range=76.0, falloff=3.27, min_reflectivity=0.10,
                     default_cos=0.7):
     """Return strength of (N, 3) sensor-frame points.
 
@@ -60,7 +60,7 @@ def surface_returns(points, normals, has_normal, rot, trans, materials, rng,
     world. Returns (intensity, signal_db, material ids, detected mask)."""
     r = np.linalg.norm(points, axis=1)
     u = points / r[:, None]
-    # The depth maps of the renderer place a point up to 0.11 deg (0.002 rad) off.
+    # The renderer places a point up to 0.11 deg (0.002 rad) off, with the OS1 half of it.
     ids, n_dem = materials.classify(points @ rot.T + trans, 0.1 + 0.002 * r)
     cos_i = np.full(len(points), default_cos)
     has_dem = np.isfinite(n_dem).all(axis=1)
@@ -68,6 +68,6 @@ def surface_returns(points, normals, has_normal, rot, trans, materials, rng,
     cos_i[has_normal] = np.abs(np.einsum('ij,ij->i', normals[has_normal], u[has_normal]))
     strength = materials.table.reflectivity[ids] * np.clip(cos_i, 0.05, 1.0)
 
-    detected = strength * (ref_range / r) ** 2 >= min_reflectivity
+    detected = strength * (ref_range / r) ** falloff >= min_reflectivity
     intensity = np.clip(100.0 * strength * (1.0 + rng.normal(0.0, noise, len(r))), 0.0, 255.0)
     return intensity, 10.0 * np.log10(strength / r ** 2), ids, detected

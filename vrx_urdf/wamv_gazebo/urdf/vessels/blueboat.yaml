@@ -71,10 +71,10 @@ sensors:              # positions [m] (assumed)
 # Electrical power of a thruster: coefficient * thrust^1.5. The coefficient is
 # that of a T200 (0.9 to 1.2 at 76 mm) scaled to the larger propeller.
 # Everything else: 20 W for the electronics, which fills up the 30 W at 1 m/s
-# without payload of [1], 15 W for the sonar (data sheet, maximum) and 8 W for a
-# 16-beam LiDAR (VLP-16, typical). A computer for mapping comes on top.
+# without payload of [1], 15 W for the sonar (data sheet, maximum) and 16 W for the
+# LiDAR (Ouster OS1, data sheet, nominal). A computer for mapping comes on top.
 power:
   coefficient: 0.7    # [W/N^1.5]
-  hotel: 43.0         # all but the thrusters [W]
+  hotel: 51.0         # all but the thrusters [W]
   battery: 532.0      # [Wh] [1]
   voltage: 14.8       # nominal [V] [1]

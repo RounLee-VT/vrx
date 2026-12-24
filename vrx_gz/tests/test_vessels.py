@@ -42,6 +42,22 @@ def test_draft_carries_the_vessel(name):
 
 
 @pytest.mark.parametrize('name', VESSELS)
+def test_lidar_is_an_os1_64(name):
+    sensors = load(name)[1].iter('sensor')
+    lidar = next(s for s in sensors if s.get('name') == 'lidar_wamv_sensor')
+    (columns, left, right), (rings, down, up) = (
+        [float(lidar.find(f'ray/scan/{axis}/{tag}').text)
+         for tag in ('samples', 'min_angle', 'max_angle')] for axis in ('horizontal', 'vertical'))
+    assert rings == 64
+    assert [math.degrees(down), math.degrees(up)] == pytest.approx([-21.2, 21.2])
+    # One turn without a direction twice, about as many columns as the mode 2048x10
+    assert right - left == pytest.approx(2 * math.pi * (1 - 1 / columns))
+    assert columns == pytest.approx(2048, rel=0.005)
+    # More than 512 columns per 90 deg: Gazebo renders depth maps with 1024 pixels
+    assert int(columns / 4) > 512
+
+
+@pytest.mark.parametrize('name', VESSELS)
 def test_links_and_thrusters(name):
     vessel, robot = load(name)
     links = {link.get('name') for link in robot.iter('link')}
