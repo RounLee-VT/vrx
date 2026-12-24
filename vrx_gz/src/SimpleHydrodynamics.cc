@@ -305,32 +305,40 @@ WaterMotion SimpleHydrodynamicsPrivate::WavesAtHull(const math::Pose3d &_pose,
   // Least-squares fit of value + gradient * offset, for the elevation and the
   // three velocity components.
   const Eigen::Index n = this->points.size();
-  Eigen::MatrixX3d offsets(n, 3);
+  Eigen::MatrixX2d offsets(n, 2);
   Eigen::MatrixX4d water(n, 4);
   for (Eigen::Index i = 0; i < n; ++i)
   {
     const math::Vector3d offset = _pose.Rot().RotateVector(this->points[i]);
     const WaterSurface surface =
       this->wavefield.ComputeSurface(_pose.Pos() + offset, _time);
-    offsets.row(i) << 1.0, offset.X(), offset.Y();
+    offsets.row(i) << offset.X(), offset.Y();
     water.row(i) << surface.elevation, surface.velocity.X(),
       surface.velocity.Y(), surface.velocity.Z();
   }
-  const Eigen::Matrix<double, 3, 4> fit =
-    offsets.colPivHouseholderQr().solve(water);
+  const Eigen::RowVector2d center = offsets.colwise().mean();
+  offsets.rowwise() -= center;
+  const Eigen::RowVector4d mean = water.colwise().mean();
+  // The solution of minimum norm: no gradient across points on one line
+  Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixX2d> solver;
+  solver.setThreshold(1e-6);
+  solver.compute(offsets);
+  const Eigen::Matrix<double, 2, 4> gradient =
+    solver.solve(water.rowwise() - mean);
+  const Eigen::RowVector4d value = mean - center * gradient;
 
   // Yaw rate of the rigid body that moves with the horizontal velocities.
-  const Eigen::ArrayXd x = offsets.col(1).array() - offsets.col(1).mean();
-  const Eigen::ArrayXd y = offsets.col(2).array() - offsets.col(2).mean();
+  const Eigen::ArrayXd x = offsets.col(0);
+  const Eigen::ArrayXd y = offsets.col(1);
   const double inertia = (x * x + y * y).sum();
   const double yawRate = inertia < 1e-6 ? 0.0 :
     (x * water.col(2).array() - y * water.col(1).array()).sum() / inertia;
 
   WaterMotion motion;
-  motion.elevation = fit(0, 0);
-  motion.slope.Set(fit(1, 0), fit(2, 0));
-  motion.linear.Set(fit(0, 1), fit(0, 2), fit(0, 3));
-  motion.angular.Set(fit(2, 3), -fit(1, 3), yawRate);
+  motion.elevation = value(0);
+  motion.slope.Set(gradient(0, 0), gradient(1, 0));
+  motion.linear.Set(value(1), value(2), value(3));
+  motion.angular.Set(gradient(1, 3), -gradient(0, 3), yawRate);
   return motion;
 }
 
