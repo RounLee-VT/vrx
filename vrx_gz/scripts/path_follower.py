@@ -39,6 +39,8 @@ from vrx_gz.ros_helpers import quat_to_matrix, run_node, seconds
 
 ODOMETRY_SIGMA = 0.05       # assumed error of a position from an odometry topic [m]
 OUTAGE = 2.0                # time without a position after which dead reckoning begins [s]
+DELAY = 0.04                # age at which messages are used, all have arrived by then [s]
+CONNECTED = 1.0             # older messages may get lost while the nodes connect [s]
 
 
 class PathFollowerNode(Node):
@@ -70,13 +72,13 @@ class PathFollowerNode(Node):
         self.error_pub = self.create_publisher(Float64, '/wamv/survey/cross_track_error', 10)
         self.create_subscription(Path, '/wamv/survey/plan', self.on_plan, 1)
         if g('pose') == 'ground_truth':
-            self.create_subscription(Odometry, '/wamv/ground_truth/odometry', self.on_truth, 10)
+            self.listen(Odometry, '/wamv/ground_truth/odometry', self.on_truth)
         else:
-            self.create_subscription(Imu, '/wamv/sensors/imu/imu/data', self.on_imu, 10)
+            self.listen(Imu, '/wamv/sensors/imu/imu/data', self.on_imu)
             if g('pose') == 'gnss':
-                self.create_subscription(NavSatFix, '/wamv/sensors/gps/gps/fix', self.on_fix, 10)
+                self.listen(NavSatFix, '/wamv/sensors/gps/gps/fix', self.on_fix)
             else:
-                self.create_subscription(Odometry, g('pose'), self.on_odometry, 10)
+                self.listen(Odometry, g('pose'), self.on_odometry)
         self.create_timer(1.0 / g('rate_hz'), self.step)
         self.get_logger().info(
             f"{len(self.lines)} survey lines, {g('speed')} m/s, position from {g('pose')}")
@@ -84,23 +86,40 @@ class PathFollowerNode(Node):
     def restart(self):
         """Forget everything about the vessel, also after a reset of the simulation."""
         self.t = 0.0                    # time of the last step [s]
+        self.inbox = []                 # stamp, type, handler and message, see read_inbox()
         self.follower = None
         self.first = None               # time and position at the beginning
         self.leg_name = None
+        self.early_plan = None          # plan from the time before the first position
         self.filter = PositionFilter()
-        self.truth = None               # position, heading, velocity, yaw rate
+        self.truth = None               # time, position, heading, velocity, yaw rate
         self.rotation = None            # vessel to world, 3 x 3
         self.yaw_rate = None
         self.capsized = False
 
     # Pose sources ---------------------------------------------------------
 
+    def listen(self, kind, topic, handler):
+        """Subscribe to a topic. read_inbox() passes its messages to the handler."""
+        def keep(msg):
+            self.inbox.append((seconds(msg.header.stamp), kind.__name__, handler, msg))
+        self.create_subscription(kind, topic, keep, 10)
+
+    def read_inbox(self, t):
+        """Use the messages in the order of their stamps, all with the same delay.
+        Which of them arrived first varies, and equal runs would differ."""
+        self.inbox.sort(key=lambda item: item[:2])
+        while self.inbox and self.inbox[0][0] <= t - DELAY:
+            stamp, _, handler, msg = self.inbox.pop(0)
+            if stamp >= CONNECTED:
+                handler(msg)
+
     def on_truth(self, msg):
         R = quat_to_matrix(msg.pose.pose.orientation)
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         p = msg.pose.pose.position
-        self.truth = (np.array([p.x, p.y]), math.atan2(R[1, 0], R[0, 0]),
-                      (R @ [v.x, v.y, v.z])[:2], w.z)
+        self.truth = (seconds(msg.header.stamp), np.array([p.x, p.y]),
+                      math.atan2(R[1, 0], R[0, 0]), (R @ [v.x, v.y, v.z])[:2], w.z)
         self.capsized |= bool(R[2, 2] < 0.0)
 
     def on_imu(self, msg):
@@ -126,7 +145,10 @@ class PathFollowerNode(Node):
     def state(self, t):
         """Position, heading, velocity and yaw rate, or None without a pose yet."""
         if self.g('pose') == 'ground_truth':
-            return self.truth
+            if self.truth is None:
+                return None
+            stamp, position, heading, velocity, yaw_rate = self.truth
+            return position + (t - stamp) * velocity, heading, velocity, yaw_rate
         if self.rotation is None or self.yaw_rate is None or self.filter.t is None:
             return None
         heading = math.atan2(self.rotation[1, 0], self.rotation[0, 0])
@@ -159,8 +181,10 @@ class PathFollowerNode(Node):
 
     def on_plan(self, msg):
         state = self.state(self.now())
-        problem = ('no position of the vessel yet' if state is None else
-                   'it is empty' if not msg.poses else
+        if state is None:
+            self.early_plan = msg
+            return
+        problem = ('it is empty' if not msg.poses else
                    f"its frame is '{msg.header.frame_id}', not 'world'"
                    if msg.header.frame_id not in ('', 'world') else '')
         if problem:
@@ -183,11 +207,18 @@ class PathFollowerNode(Node):
         if t < before:
             self.restart()
             return
+        self.read_inbox(t)
         state = self.state(t)
         if state is None:
+            if t > 5.0:
+                self.get_logger().warn(f"no position from {self.g('pose')} yet, its stamps have "
+                                       'to be simulation time', throttle_duration_sec=10.0)
             return
         if self.first is None:
             self.first = self.now(), state[0]
+        if self.early_plan:
+            self.on_plan(self.early_plan)
+            self.early_plan = None
         if self.follower is None:
             if not self.lines or self.now() < self.first[0] + self.g('start_delay'):
                 return

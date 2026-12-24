@@ -74,9 +74,13 @@ launch: a reset of the world in Gazebo removes the vessel.
 or a file of your own, `set:="water_level=0.3 gnss=rtk_interrupted"` changes
 single values, and `seed:=` (1 or more) draws waves, gusts, current variation and
 all sensor errors. These depend on the seed and the simulation time only, so two
-runs with the same seed and the same route give the same data (except for the
-noise of the camera, which comes from Gazebo). Without `conditions:=` only the
-waves of the world file and the usual sensor errors act.
+runs with the same arguments give the same data, except for the noise of the
+camera, which comes from Gazebo, and the counters in the sonar packets, which
+begin with the first ping. Sometimes a thrust command reaches Gazebo one step of
+4 ms later; from then on the tracks differ by less than 0.1 mm. With a controller
+or SLAM of your own in the loop they differ more, because the messages arrive at
+slightly different times. Without `conditions:=` only the waves of the world file
+and the usual sensor errors act.
 
 | Set | Waves (Hs, Tp) | Wind | Current |
 |---|---|---|---|
@@ -278,7 +282,7 @@ of the sonar in shallow water: for full coverage repeat them with `line_offset`.
 | `exit_when_done:=true` | end the launch after the last line |
 | `record:=<new folder>` | bag (mcap) of the topics in `survey_recording.yaml`, with the world file, robot description, lines and `survey.yaml`: seed, all conditions and arguments, commit of the build |
 
-The vessel waits 5 s at rest, then follows the lines with line-of-sight guidance
+The vessel waits 6 s at rest, then follows the lines with line-of-sight guidance
 that compensates current, waves and wind (`src/vrx_gz/path_following.py`). A new
 plan may come every second: the part already passed is skipped. Without a position
 for more than 2 s the vessel goes on by dead reckoning with heading, thrust and
