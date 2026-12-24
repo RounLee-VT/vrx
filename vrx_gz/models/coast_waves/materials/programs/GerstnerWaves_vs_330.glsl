@@ -21,7 +21,7 @@
 //
 // Jerry Tessendorf, "Simulating Ocean Water", 1999-2004
 //
-// theta = k * dir . x - omega * t
+// theta = k * dir . x - omega * t + phase
 //
 // px = x - dir.x * a * k * sin(theta)
 // py = y - dir.y * a * k * sin(theta)
@@ -51,6 +51,7 @@ uniform float t;
 uniform vec3 amplitude;
 uniform vec3 wavenumber;
 uniform vec3 omega;
+uniform vec3 phase;
 uniform vec3 steepness;
 uniform vec2 dir0;
 uniform vec2 dir1;
@@ -112,7 +113,7 @@ void main()
     float q = waves[i].q;
     float dx = waves[i].d.x;
     float dy = waves[i].d.y;
-    float theta = dot(waves[i].d, P.xy)*k - t*waves[i].omega;
+    float theta = dot(waves[i].d, P.xy)*k - t*waves[i].omega + phase[i];
     float c = cos(theta);
     float s = sin(theta);
 

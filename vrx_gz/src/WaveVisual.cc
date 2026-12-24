@@ -429,6 +429,7 @@ void WaveVisualPrivate::SetThreeComponents(rendering::ShaderParamsPtr _params)
   float amplitudeV[3] = {};
   float wavenumberV[3] = {};
   float omegaV[3] = {};
+  float phaseV[3] = {};
   float steepnessV[3] = {};
   float directionV[3][2] = {};
   for (size_t i = 0; i < count; ++i)
@@ -436,6 +437,7 @@ void WaveVisualPrivate::SetThreeComponents(rendering::ShaderParamsPtr _params)
     amplitudeV[i] = this->wavefield.Amplitude_V()[i];
     wavenumberV[i] = this->wavefield.Wavenumber_V()[i];
     omegaV[i] = this->wavefield.AngularFrequency_V()[i];
+    phaseV[i] = this->wavefield.Phase_V()[i];
     steepnessV[i] = this->wavefield.Steepness_V()[i];
     directionV[i][0] = this->wavefield.Direction_V()[i].X();
     directionV[i][1] = this->wavefield.Direction_V()[i].Y();
@@ -448,6 +450,8 @@ void WaveVisualPrivate::SetThreeComponents(rendering::ShaderParamsPtr _params)
   (*_params)["wavenumber"].UpdateBuffer(wavenumberV);
   (*_params)["omega"].InitializeBuffer(3);
   (*_params)["omega"].UpdateBuffer(omegaV);
+  (*_params)["phase"].InitializeBuffer(3);
+  (*_params)["phase"].UpdateBuffer(phaseV);
   (*_params)["steepness"].InitializeBuffer(3);
   (*_params)["steepness"].UpdateBuffer(steepnessV);
   for (int i = 0; i < 3; ++i)
