@@ -31,6 +31,7 @@ NOAA data and the rest procedurally, with exact ground truth.
 | `vrx_gz/src/vrx_gz/`, `vrx_gz/src/*.cc` | models behind the nodes, wave, buoyancy, drag and wind plugins, sonar signal (tests in `vrx_gz/tests/`) |
 | `vrx_gz/config/coastal_materials.yaml` | LiDAR reflectivity and sonar backscatter per material |
 | `vrx_gz/config/coastal_spawn_poses.yaml` | default spawn pose per world |
+| `vrx_gz/config/fastdds_large_messages.xml` | shared memory for the LiDAR clouds |
 | `vrx_gz/worlds/coastal/scripts/` | generators (`generate_all.sh`, `requirements.txt`) |
 | `vrx_gz/worlds/coastal/ground_truth/` | DEMs, masks, targets, change maps, material maps (**generated, not in git**) |
 
@@ -178,10 +179,12 @@ For another LiDAR change `components/lidar.xacro` and the parameters of `lidar_s
   steps); nothing is deskewed. Motion within a sector is not modelled.
   `lidar_scan_mode:=instantaneous` gives undistorted sweeps (`time` = 0). The raw
   `points` topic has the same timing.
-* **Lost snapshots:** a snapshot is ~4 MB, so `lidar_sim` subscribes with
-  RELIABLE QoS (with best effort only 25–33 of the 50 Hz arrived at 1 MB). The
-  node logs missed snapshots every 5 s; they make a sweep longer, `time` stays
-  correct.
+* **Lost snapshots:** a snapshot has 4.2 MB. `lidar_sim` therefore subscribes with
+  RELIABLE QoS, and it and the bridge use Fast DDS with 16 MB of shared memory
+  ([`fastdds_large_messages.xml`](../../config/fastdds_large_messages.xml), unless
+  `FASTRTPS_DEFAULT_PROFILES_FILE` is set): with the default of 0.5 MB up to 1.4 %
+  were lost. The node logs missed snapshots every 5 s; they make a sweep longer,
+  `time` stays correct.
 * **Through-water returns:** VRX GPU LiDARs ignore the wave visual (visibility
   mask 7), so raw beams pass through the water and return the seabed; in the
   cliff world this is 80–90 % of the points. A real near-IR LiDAR gets no such
@@ -324,7 +327,8 @@ distance, energy and the true distance from the lines. The same command continue
 an interrupted batch: runs that did not finish are repeated, and their old
 recordings are kept under another name. One survey needs about 5 CPU cores and
 1 GB of graphics memory. With 28 cores one or two at once run in real time, three
-at 0.8 times real time; the data do not depend on it.
+at 0.8 times real time; the data do not depend on it as long as `lidar_sim` reports
+no missed snapshots.
 
 ## RViz
 

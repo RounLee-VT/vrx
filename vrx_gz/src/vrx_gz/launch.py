@@ -335,7 +335,7 @@ def competition_bridges(world_name, competition_mode=False):
     return nodes
 
 
-def spawn(sim_mode, world_name, models, robot=None):
+def spawn(sim_mode, world_name, models, robot=None, bridge_env=None):
     if type(models) != list:
         models = [models]
     use_sim_time = LaunchConfiguration('use_sim_time', default='true')
@@ -376,6 +376,7 @@ def spawn(sim_mode, world_name, models, robot=None):
                 output='screen',
                 arguments=[bridge.argument() for bridge in bridges],
                 remappings=[bridge.remapping() for bridge in bridges],
+                additional_env=bridge_env,
             ))
 
             # tf broadcaster (sensors)

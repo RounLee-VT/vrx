@@ -23,6 +23,13 @@ def load(name):
     return vessel, ElementTree.fromstring(document.toxml())
 
 
+def lidar_scan(robot, axis):
+    """Samples, first and last angle [rad] of the LiDAR."""
+    lidar = next(s for s in robot.iter('sensor') if s.get('name') == 'lidar_wamv_sensor')
+    return [float(lidar.find(f'ray/scan/{axis}/{tag}').text)
+            for tag in ('samples', 'min_angle', 'max_angle')]
+
+
 def displacement(hull, draft):
     """Mass of the water displaced by both demihulls [kg]."""
     if 'radius' in hull:
@@ -43,11 +50,9 @@ def test_draft_carries_the_vessel(name):
 
 @pytest.mark.parametrize('name', VESSELS)
 def test_lidar_is_an_os1_64(name):
-    sensors = load(name)[1].iter('sensor')
-    lidar = next(s for s in sensors if s.get('name') == 'lidar_wamv_sensor')
-    (columns, left, right), (rings, down, up) = (
-        [float(lidar.find(f'ray/scan/{axis}/{tag}').text)
-         for tag in ('samples', 'min_angle', 'max_angle')] for axis in ('horizontal', 'vertical'))
+    robot = load(name)[1]
+    columns, left, right = lidar_scan(robot, 'horizontal')
+    rings, down, up = lidar_scan(robot, 'vertical')
     assert rings == 64
     assert [math.degrees(down), math.degrees(up)] == pytest.approx([-21.2, 21.2])
     # One turn without a direction twice, about as many columns as the mode 2048x10
@@ -55,6 +60,17 @@ def test_lidar_is_an_os1_64(name):
     assert columns == pytest.approx(2048, rel=0.005)
     # More than 512 columns per 90 deg: Gazebo renders depth maps with 1024 pixels
     assert int(columns / 4) > 512
+
+
+@pytest.mark.parametrize('name', VESSELS)
+def test_shared_memory_holds_lidar_snapshots(name):
+    """With the default of Fast DDS, an eighth of one, up to 1.4 % were lost."""
+    robot = load(name)[1]
+    points = lidar_scan(robot, 'horizontal')[0] * lidar_scan(robot, 'vertical')[0]
+    profile = ElementTree.parse(os.path.join(
+        get_package_share_directory('vrx_gz'), 'config', 'fastdds_large_messages.xml'))
+    segment = next(e for e in profile.iter() if e.tag.endswith('segment_size'))
+    assert int(segment.text) > 3 * 32 * points      # 32 bytes per point
 
 
 @pytest.mark.parametrize('name', VESSELS)

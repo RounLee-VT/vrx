@@ -172,7 +172,11 @@ def launch(context, known_arguments):
         actions.append(SetEnvironmentVariable('GZ_IP', '127.0.0.1'))
     actions += vrx_gz.launch.simulation(os.path.join(log_dir, world), headless, paused,
                                         f"--seed {seed} {cfg('extra_gz_args')}")
-    actions += vrx_gz.launch.spawn(sim_mode, world, [robot], 'wamv')
+    large_messages = {}         # Fast DDS settings of the senders of LiDAR clouds
+    if 'FASTRTPS_DEFAULT_PROFILES_FILE' not in os.environ:
+        large_messages['FASTRTPS_DEFAULT_PROFILES_FILE'] = os.path.join(
+            share, 'config', 'fastdds_large_messages.xml')
+    actions += vrx_gz.launch.spawn(sim_mode, world, [robot], 'wamv', large_messages)
     if sim_mode in ('full', 'bridge'):
         actions += vrx_gz.launch.competition_bridges(world, False)
         actions.append(Node(
@@ -196,7 +200,7 @@ def launch(context, known_arguments):
             parameters=[{'use_sim_time': True}]))
         actions.append(Node(
             package='vrx_gz', executable='lidar_sim.py',
-            name='lidar_sim', output='screen',
+            name='lidar_sim', output='screen', additional_env=large_messages,
             parameters=[{'use_sim_time': True, 'world': world,
                          'water_level': water_level, 'margin': 0.0,
                          'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
