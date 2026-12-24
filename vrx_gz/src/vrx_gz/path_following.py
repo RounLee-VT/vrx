@@ -129,11 +129,14 @@ def plan_legs(points, position):
         if np.hypot(*(point - here)) > 0.01:        # without repeated points
             legs.append(Leg('plan', here, point))
             here = point
-    while len(legs) > 1 and legs[1].distance(position) <= legs[0].distance(position):
-        legs.pop(0)
-    if not legs or legs[0].distance(position) > AT_START:
-        legs.insert(0, Leg('plan', np.asarray(position, float), legs[0].start if legs else here))
-    return legs
+    first = 0
+    while (first + 1 < len(legs)
+           and legs[first + 1].distance(position) <= legs[first].distance(position)):
+        first += 1
+    if legs and legs[first].distance(position) <= AT_START:
+        return legs[first:]
+    begin = legs[0].start if legs else here
+    return [Leg('plan', np.asarray(position, float), begin)] + legs
 
 
 def wrap(angle):
@@ -232,6 +235,7 @@ class PathFollower:
                 break
             self.index += 1
         if self.finished:
+            self.thrust -= dt / (SMOOTHING + dt) * self.thrust
             return 0.0, 0.0
 
         # Wanted velocity over ground, and from it the one through the water

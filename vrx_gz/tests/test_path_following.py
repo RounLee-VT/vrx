@@ -116,6 +116,9 @@ def test_plan_begins_next_to_the_vessel():
     assert len(there_and_back) == 3
     far = plan_legs(points, (0.0, 20.0))
     assert np.allclose(far[0].start, (0, 20)) and np.allclose(far[0].end, (0, 0))
+    # Far from the path nothing of it is done yet, even if later parts are closer.
+    lawnmower = plan_legs([(0, 0), (60, 0), (60, 10), (0, 10), (0, 20)], (50.0, 20.0))
+    assert len(lawnmower) == 5 and np.allclose(lawnmower[0].end, (0, 0))
     goal = plan_legs([(10, 10), (10, 10)], (0.0, 0.0))
     assert len(goal) == 1 and np.allclose(goal[0].end, (10, 10))
 
@@ -165,6 +168,17 @@ def test_dead_reckoning_during_an_outage(name):
              limit=200.0)
     assert max(errors) < 3.0
     assert errors[-1] < 0.1
+
+
+def test_no_thrust_after_the_last_leg():
+    """Dead reckoning must not go on with the thrust of the last leg."""
+    current = np.array([0.1, 0.0])
+    follower = PathFollower([leg('line 0', (0, 0), (40, 0))], 1.5, load('blueboat'), current)
+    simulate(load('blueboat'), MASS['blueboat'], follower, (0, 0), 0.0, current)
+    start = follower.t
+    for i in range(1, 401):
+        assert follower.step(start + 0.05 * i, (41, 0), 0.0, current, 0.0) == (0.0, 0.0)
+    assert np.hypot(*(follower.expected_velocity(0.0) - current)) < 0.05
 
 
 def test_position_filter_finds_the_velocity():
