@@ -133,6 +133,11 @@ slowly varying error (time constant 100 s, assumed) with the sizes of the
 describe another boat. Positions are in `wamv/base_link` (x forward, y port,
 z up, z = 0 at the bottom of the hull). `wamv` stays the name of all topics.
 
+`urdf:=<xacro>` starts a completely different robot. Its IMU and LiDAR must have
+their own noise, and it needs a system that publishes its pose, such as the
+`OdometryPublisher` of Gazebo. Without it there is no transform from `world` to
+the sensors, and `points_filtered` stays empty.
+
 | | `wamv16` | `blueboat` |
 |---|---|---|
 | Size, mass with sensors | 4.9 m, 283 kg | 1.2 m, 26.4 kg |
@@ -212,14 +217,17 @@ elevation rules; it does not touch the meshes.
 **Omniscan 3D 450 SS** (`omniscan3d_sim.py`, `src/SonarAcoustics.cc`). Gazebo
 delivers only the geometry, a fan of rays. For every ping the node covers the
 surfaces with point scatterers and adds up their echoes as complex pressure on
-the 16 receivers, then finds range and angle with a beamformer. Speckle, the
-angular resolution of about 7°, noise, echoes over the water surface and the
-seafloor, and the motion of the vessel until an echo arrives therefore act on
-the points as in a real sonar.
+the 16 receivers. A beamformer then finds the angle of the strongest echo in
+every range step. Speckle, the beam width of about 6°, noise, echoes over the
+water surface and the seafloor, and the motion of the vessel until an echo
+arrives therefore act on the points as in a real sonar.
 
 * `points`: `x y z angle tof pwr pt_type`, and as ground truth `material` and
   `path` (0 direct echo, 1 over the water surface, 2 over the seafloor, 3 over
   both, −1 noise or side lobe). The frame has x along the boresight and z aft.
+* **One angle per range step**, and none beyond 59° from the boresight: so it is
+  in all 11,168 pings of the vendor's four public recordings. Of two echoes from
+  the same range only the stronger one becomes a point.
 * `pwr` is the beam power in dB over noise. Like the device the node reports weak
   echoes too: use 13 dB (`pwr_med`) as cut-off for most applications; 16 dB
   (`pwr_high`) is the level of the vendor's public recordings.
@@ -227,14 +235,28 @@ the points as in a real sonar.
   [vendor documentation](https://docs.ceruleansonar.com/c/omniscan3d); decoders
   are in `src/vrx_gz/omniscan3d.py`.
 * The range window (`range_max`, 35 m) is fixed. It sets the ping rate, 20 Hz at most.
-* `sonar_tilt:=45` looks to starboard and down. The default 0 looks straight
-  down, which the vendor does not support: in simulation 24 % of the points at
-  nadir are double echoes, at 45° 10 %.
+* **Mounting:** `sonar_tilt:=45` looks to starboard and down, as the vendor
+  recommends. The default 0 looks straight down, which the vendor does not
+  support: echoes from port and starboard compete for the same range steps.
+  Simulated over 4.4 m of water with moderate waves:
+
+  | `sonar_tilt` | Points per ping | Swath | Echoes over surface or seafloor |
+  |---|---|---|---|
+  | 0 | 181 | 6.5 m to both sides | 27 % |
+  | 45 | 484 | 1.4 m to port, 21 m to starboard | 2 % |
+
 * **Calibration:** noise level and the two reflection factors were adjusted to
-  the four public recordings of the vendor. Points per ping, real / simulated:
-  docks 323 / 316, ferry 246 / 198, narrow channel 322 / 405, maximum range
-  201 / 195. The weakest agreement is at long range (ferry). The backscatter
-  strengths of the materials come from the literature, not from the recordings.
+  these recordings, simulated over the seafloor seen in them. Real / simulated:
+
+  | Recording | Points per ping | Far below the seafloor | Angle jumps > 10° between range steps |
+  |---|---|---|---|
+  | docks | 323 / 324 | 0.9 / 2.2 % | 1.8 / 2.8 % |
+  | ferry | 246 / 201 | 0.8 / 0.3 % | 1.0 / 1.0 % |
+  | narrow channel | 322 / 394 | 2.3 / 3.3 % | 2.4 / 4.2 % |
+  | maximum range | 201 / 197 | 4.3 / 2.0 % | 2.0 / 2.2 % |
+
+  The weakest agreement is at long range (ferry). The backscatter strengths of
+  the materials come from the literature, not from the recordings.
 * Not modelled: refraction by sound speed layers, water-column targets, automatic
   range, waves on the surface in the echo geometry (it is a rough plane).
 
@@ -242,7 +264,8 @@ the points as in a real sonar.
 
 `transects:=auto` follows the survey lines of the world. They are the same in all
 epochs, and every line has at least 1.2 m of water within 4 m on both sides
-(`gen_survey_lines.py`).
+(`gen_survey_lines.py`). They are 25 to 50 m apart, which is more than the swath
+of the sonar in shallow water: for full coverage repeat them with `line_offset`.
 
 | Argument | |
 |---|---|
