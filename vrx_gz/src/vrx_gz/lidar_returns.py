@@ -13,9 +13,31 @@ the surface material and the incidence angle theta_i:
 
 rho comes from the world's material map (vrx_gz/coastal_materials.py,
 config/coastal_materials.yaml).
+
+LidarModel puts these steps together. lidar_sim uses it for the snapshots of Gazebo,
+offline_sensors.py for rays that are cast after the survey.
 """
 
 import numpy as np
+
+from vrx_gz.coastal_materials import MaterialMap
+
+FAR = 143.0         # range of the OS1 on an 80 % target with 2048 columns [m]
+
+# Settings with their defaults. lidar_sim has a parameter for each of them.
+SETTINGS = {
+    'world': '',
+    'water_level': 0.0,
+    'margin': 0.0,
+    'self_box_min': [-2.7, -1.4, -0.6],     # returns inside are the own vessel
+    'self_box_max': [2.7, 1.4, 2.25],
+    'range_noise': [0.005, 0.03],           # near and at FAR [m] (1 sigma)
+    'reflectivity_noise': 0.05,             # relative (1 sigma)
+    'detection_ref_range': 76.0,            # a 10 % target is just detected [m]
+    'detection_falloff': 3.27,              # and an 80 % target at FAR
+    'detection_min_reflectivity': 0.10,     # 0 keeps every return
+    'default_incidence_cos': 0.7,
+    'seed': 1}
 
 
 def grid_normals(P, valid, wanted, rel_tol=0.1, abs_tol=0.5):
@@ -77,3 +99,59 @@ def surface_returns(points, normals, has_normal, rot, trans, materials, rng,
     detected = strength * (ref_range / r) ** falloff >= min_reflectivity
     intensity = np.clip(100.0 * strength * (1.0 + rng.normal(0.0, noise, len(r))), 0.0, 255.0)
     return intensity, 10.0 * np.log10(strength / r ** 2), ids, detected
+
+
+class LidarModel:
+    """From the hits of the rays of one snapshot to the returns of an OS1.
+
+    Keyword arguments replace the defaults in SETTINGS.
+    materials   MaterialMap of the world, None: the one of the setting `world`
+    """
+
+    def __init__(self, materials=None, **changes):
+        unknown = set(changes) - set(SETTINGS)
+        if unknown:
+            raise ValueError(f'unknown settings: {sorted(unknown)}')
+        self.settings = {**SETTINGS, **changes}
+        self.materials = MaterialMap(self.settings['world']) if materials is None else materials
+
+    def generator(self, stamp):
+        """Random numbers of the snapshot at the time `stamp` [s]."""
+        return np.random.default_rng([*b'lidar', self.settings['seed'], round(1000 * stamp)])
+
+    def add_noise(self, points, rng):
+        """Points (N, 3) in the sensor frame with range noise."""
+        ranges = np.linalg.norm(points, axis=-1, keepdims=True)
+        sigma = np.interp(ranges, [0.0, FAR], self.settings['range_noise'])
+        return points * (1.0 + rng.normal(0.0, sigma) / ranges)
+
+    def returns(self, P, valid, own, pose, hull_pose, rng):
+        """What a near-IR LiDAR reports of an organised (rows, columns, 3) grid of points.
+
+        valid       (rows, columns), cells with a point
+        own         those that belong to this snapshot, without the extra columns that
+                    are only there for the normals
+        pose        (R, t) world <- sensor
+        hull_pose   (R, t) vessel <- sensor, None: keep the returns of the own hull
+
+        Returns the index (rows, columns) of the detected points, their intensity,
+        signal_db and material.
+        """
+        s = self.settings
+        rot, trans = pose
+        keep = own & (P @ rot[2] + trans[2] >= s['water_level'] + s['margin'])
+        if hull_pose is not None:
+            row, col = np.nonzero(keep)
+            on_vessel = P[row, col] @ hull_pose[0].T + hull_pose[1]
+            inside = np.all((on_vessel >= s['self_box_min']) &
+                            (on_vessel <= s['self_box_max']), axis=-1)
+            keep[row[inside], col[inside]] = False
+        normals, has_normal = grid_normals(P, valid, keep)
+        intensity, signal_db, material, detected = surface_returns(
+            P[keep], normals, has_normal, rot, trans, self.materials, rng,
+            noise=s['reflectivity_noise'], ref_range=s['detection_ref_range'],
+            falloff=s['detection_falloff'], min_reflectivity=s['detection_min_reflectivity'],
+            default_cos=s['default_incidence_cos'])
+        row, col = np.nonzero(keep)
+        return (row[detected], col[detected]), intensity[detected], signal_db[detected], \
+            material[detected]

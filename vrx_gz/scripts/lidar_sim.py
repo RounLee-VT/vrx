@@ -30,8 +30,7 @@ from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 from std_msgs.msg import Header
 
-from vrx_gz.coastal_materials import MaterialMap
-from vrx_gz.lidar_returns import grid_normals, surface_returns
+from vrx_gz.lidar_returns import SETTINGS, LidarModel
 from vrx_gz.rolling_scan import RollingScanAssembler
 from vrx_gz.ros_helpers import TransformReader, make_cloud, run_node, seconds, shift_stamp
 
@@ -39,8 +38,6 @@ from vrx_gz.ros_helpers import TransformReader, make_cloud, run_node, seconds, s
 # fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived at 1 MB.
 # 50 of them, 1 s, may wait while the computer is busy.
 SNAPSHOT_QOS = QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE)
-
-FAR = 143.0         # range of the OS1 on an 80 % target with 2048 columns [m]
 
 RAW_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'intensity', 'ring', 'time'],
@@ -62,25 +59,15 @@ class LidarSim(Node):
         p('scan_mode', 'sequential')
         p('scan_slices', 5)
         p('sensor_rate_hz', 50.0)
-        p('world', '')
+        for name, value in SETTINGS.items():   # water, device and hull
+            p(name, value)
         p('world_frame', 'world')
-        p('water_level', 0.0)
-        p('margin', 0.0)
         p('time_offset', 0.0)                  # error added to the output stamps [s]
         p('tf_wait_sec', 0.2)                  # sim time a snapshot may wait for its TF
         p('self_frame', 'wamv/wamv/base_link')
-        p('self_box_min', [-2.7, -1.4, -0.6])
-        p('self_box_max', [2.7, 1.4, 2.25])
-        p('range_noise', [0.005, 0.03])        # near and at FAR [m] (1 sigma)
-        p('reflectivity_noise', 0.05)          # relative (1 sigma)
-        p('detection_ref_range', 76.0)         # a 10 % target is just detected [m]
-        p('detection_falloff', 3.27)           # and an 80 % target at FAR
-        p('detection_min_reflectivity', 0.10)  # 0 keeps every return
-        p('default_incidence_cos', 0.7)
-        p('seed', 1)
         self.g = lambda k: self.get_parameter(k).value  # noqa: E731
-        self.materials = MaterialMap(self.g('world'))
-        if not self.materials.available:
+        self.model = LidarModel(**{name: self.g(name) for name in SETTINGS})
+        if not self.model.materials.available:
             self.get_logger().warn(f"no material map for world '{self.g('world')}': "
                                    "using 'unknown' material everywhere")
         self.assembler = RollingScanAssembler(
@@ -142,12 +129,10 @@ class LidarSim(Node):
         x, y, z = grid['x'], grid['y'], grid['z']
         valid = (np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
                  & ((x != 0.0) | (y != 0.0) | (z != 0.0)))
-        points = np.stack([x[valid], y[valid], z[valid]], -1).astype(np.float64)
-        rng = np.random.default_rng([*b'lidar', self.g('seed'), round(1000 * stamp)])
-        ranges = np.linalg.norm(points, axis=-1, keepdims=True)
-        sigma = np.interp(ranges, [0.0, FAR], self.g('range_noise'))
+        rng = self.model.generator(stamp)
         P = np.zeros((*grid.shape, 3))
-        P[valid] = points * (1.0 + rng.normal(0.0, sigma) / ranges)
+        P[valid] = self.model.add_noise(
+            np.stack([x[valid], y[valid], z[valid]], -1).astype(np.float64), rng)
         own = valid.copy()                     # without the extra columns
         own[:, [0, -1]] = False
 
@@ -174,31 +159,14 @@ class LidarSim(Node):
             self.filtered_pub.publish(make_cloud(header, filtered_sweep))
 
     def filter(self, grid, P, valid, own, pose, frame, rng):
-        g = self.g
-        rot, trans = pose
-        keep = own & (P @ rot[2] + trans[2] >= g('water_level') + g('margin'))
         if self.hull_pose is None:             # rigid mount: look it up once
-            self.hull_pose = self.transforms.lookup(g('self_frame'), frame, Time())
-        if self.hull_pose is not None:
-            row, col = np.nonzero(keep)
-            on_vessel = P[row, col] @ self.hull_pose[0].T + self.hull_pose[1]
-            inside = np.all((on_vessel >= g('self_box_min')) &
-                            (on_vessel <= g('self_box_max')), axis=-1)
-            keep[row[inside], col[inside]] = False
-
-        points = P[keep]
-        normals, has_normal = grid_normals(P, valid, keep)
-        intensity, signal_db, material, detected = surface_returns(
-            points, normals, has_normal, rot, trans, self.materials, rng,
-            noise=g('reflectivity_noise'), ref_range=g('detection_ref_range'),
-            falloff=g('detection_falloff'), min_reflectivity=g('detection_min_reflectivity'),
-            default_cos=g('default_incidence_cos'))
-        out = np.zeros(int(detected.sum()), dtype=FILTERED_DTYPE)
-        out['x'], out['y'], out['z'] = points[detected].T
-        out['intensity'] = intensity[detected]
-        out['ring'] = grid['ring'][keep][detected]
-        out['material'] = material[detected]
-        out['signal_db'] = signal_db[detected]
+            self.hull_pose = self.transforms.lookup(self.g('self_frame'), frame, Time())
+        index, intensity, signal_db, material = self.model.returns(
+            P, valid, own, pose, self.hull_pose, rng)
+        out = np.zeros(len(material), dtype=FILTERED_DTYPE)
+        out['x'], out['y'], out['z'] = P[index].T
+        out['intensity'], out['signal_db'] = intensity, signal_db
+        out['ring'], out['material'] = grid['ring'][index], material
         return out
 
 

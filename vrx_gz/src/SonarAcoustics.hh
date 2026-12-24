@@ -78,7 +78,7 @@ extern "C"
     double surfaceReflection;
     double bottomReflection;
 
-    /// \brief Standard deviation of the slope of both, along the fan.
+    /// \brief Standard deviation of the slope of both in one direction.
     double surfaceSlope;
     double bottomSlope;
 
@@ -100,8 +100,8 @@ extern "C"
   /// \brief Position of the sonar in the water.
   struct SonarScene
   {
-    /// \brief Unit vector to the zenith and height of the water surface above
-    /// the sonar [m].
+    /// \brief Unit vector to the zenith and height of the mean water surface
+    /// above the sonar [m].
     double up[3];
     double surface;
 
@@ -114,6 +114,16 @@ extern "C"
     /// by (rotation * p + translation) in the sensor frame, rows first.
     double rotation[9];
     double translation[3];
+
+    /// \brief Waves on the line that the fan cuts out of the surface, in the
+    /// direction across = up x z from waveStart on in steps of waveStep [m].
+    /// Every point has three values: elevation over the mean surface [m], slope
+    /// in the direction across and slope in the direction up x across. No points:
+    /// flat water.
+    const float *waves;
+    int64_t waveCount;
+    double waveStart;
+    double waveStep;
   };
 
   /// \brief The strongest echo of a range step.

@@ -7,7 +7,8 @@ scatterers and lets src/SonarAcoustics.cc add up their echoes as complex
 pressure on the 16 receivers. A beamformer then finds the angle of the strongest
 echo in every range step. Speckle, the limited angular resolution, noise, echoes
 over the water surface and the seafloor, and the motion of the vessel until an
-echo arrives therefore act on the points as in a real sonar.
+echo arrives therefore act on the points as in a real sonar
+(vrx_gz/sonar_model.py).
 
 One angle per range step is what the device reports: in its four public
 recordings all travel times are different, and no angle is beyond 59 deg. Of two
@@ -47,11 +48,9 @@ from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 from std_msgs.msg import Header, UInt8MultiArray
 
-from vrx_gz import sonar_acoustics as acoustics
-from vrx_gz import water
-from vrx_gz.coastal_materials import MaterialMap
 from vrx_gz.omniscan3d import encode_end_ping_info, encode_point_set
 from vrx_gz.ros_helpers import TransformReader, make_cloud, run_node, seconds, shift_stamp
+from vrx_gz.sonar_model import SETTINGS, SonarModel
 
 POINT_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'angle', 'tof', 'pwr', 'pt_type', 'material', 'path'],
@@ -70,63 +69,16 @@ class Omniscan3DSim(Node):
         p('ping_info_topic', '/wamv/sensors/sonars/omniscan3d/end_ping_info')
         p('channel_topic', '/wamv/sensors/sonars/omniscan3d/channels')
         p('publish_channels', False)
-        # Water
-        p('world', '')
+        for name, value in SETTINGS.items():   # water, device and simulation
+            p(name, value)
         p('world_frame', 'world')
-        p('water_level', 0.0)
-        p('temperature', 15.0)                 # [deg C]
-        p('salinity', 20.0)                    # [psu]
-        p('wind_speed', 0.0)                   # roughness of the water surface [m/s]
-        # Settings of the device
-        p('assumed_sound_speed', 0.0)          # [m/s], 0: the true one
-        p('range_min', 0.0)                    # [m], at least 5 % of range_max
-        p('range_max', 35.0)                   # [m]
-        p('range_steps', 1000)
-        p('pulse_steps', 1.5)                  # length of the pulse in range steps
-        # Device
-        p('frequency', 451127.0)               # [Hz]
-        p('channels', 16)
-        p('element_spacing', 0.00166)          # [m]
-        p('tx_edge_loss_db', 10.0)             # at +/- 45 deg
-        p('along_track_beam_deg', 0.8)         # -3 dB, transmitter
-        p('max_angle_deg', 59.0)               # from the boresight
-        p('noise_db', -165.0)                  # in 1 Hz, re source level at 1 m
-        p('pwr_high', 16.0)                    # [dB over noise]
-        p('pwr_med', 13.0)
-        p('pwr_low', 10.0)
-        # Simulation
-        p('surface_reflection', 0.4)           # reflected part of the pressure
-        p('bottom_reflection', 0.2)
-        p('bottom_slope', 0.1)                 # roughness of the seafloor
-        p('density', 20.0)                     # scatterers per range step
-        p('backscatter_mu_db', -27.0)          # where no material map exists
         p('time_offset', 0.0)                  # error added to the stamps [s]
         p('tf_wait_sec', 0.3)                  # sim time a ping may wait for its TF
-        p('seed', 1)
-        p('threads', 4)
         g = self.g = lambda k: self.get_parameter(k).value  # noqa: E731
 
-        true_speed = water.sound_speed(g('temperature'), g('salinity'))
-        self.sound_speed = g('assumed_sound_speed') or true_speed
-        self.range_min = max(g('range_min'), 0.05 * g('range_max'))
-        self.window = 2.0 * g('range_max') / self.sound_speed
-        self.step = (g('range_max') - self.range_min) / g('range_steps')
-        absorption = water.absorption(g('frequency'), g('temperature'), g('salinity'))
-        self.sonar = acoustics.SonarAcoustics(
-            frequency=g('frequency'), sound_speed=true_speed,
-            assumed_sound_speed=self.sound_speed, absorption=absorption, noise=g('noise_db'),
-            element_spacing=g('element_spacing'), range_min=self.range_min,
-            range_max=g('range_max'), pulse_steps=g('pulse_steps'),
-            tx_edge_loss=g('tx_edge_loss_db'), tx_half_angle=math.radians(45.0),
-            along_track_beam=math.radians(g('along_track_beam_deg')),
-            surface_reflection=g('surface_reflection'),
-            bottom_reflection=g('bottom_reflection'),
-            surface_slope=water.surface_slope(g('wind_speed')),
-            bottom_slope=g('bottom_slope'), density=g('density'), threshold=g('pwr_low'),
-            max_angle=math.radians(g('max_angle_deg')), channels=g('channels'),
-            range_steps=g('range_steps'), threads=g('threads'))
-        self.materials = MaterialMap(g('world'))
-        if not self.materials.available:
+        self.model = SonarModel(**{name: g(name) for name in SETTINGS})
+        self.window = self.model.window
+        if not self.model.materials.available:
             self.get_logger().warn(f"no material map for world '{g('world')}': "
                                    f"using backscatter_mu_db={g('backscatter_mu_db')}")
 
@@ -146,9 +98,10 @@ class Omniscan3DSim(Node):
         self.create_subscription(PointCloud2, g('input_topic'), self.cb, FAN_QOS)
         self.watchdog = self.create_timer(5.0, self.report)
         self.get_logger().info(
-            f"sound speed {true_speed:.1f} m/s (sonar set to {self.sound_speed:.1f}), "
-            f"absorption {1000 * absorption:.0f} dB/km, window {self.range_min:.2f} to "
-            f"{g('range_max'):.1f} m in steps of {100 * self.step:.1f} cm, seed {g('seed')}")
+            f"sound speed {self.model.true_speed:.1f} m/s (sonar set to "
+            f"{self.model.sound_speed:.1f}), absorption {1000 * self.model.absorption:.0f} dB/km, "
+            f"window {self.model.range_min:.2f} to {g('range_max'):.1f} m in steps of "
+            f"{100 * self.model.step:.1f} cm, seed {g('seed')}")
 
     def report(self):
         now = (self.fans, self.pings, self.without_tf)
@@ -190,32 +143,12 @@ class Omniscan3DSim(Node):
             self.process(self.pending.popleft(), start, end)
 
     def process(self, msg, start, end):
-        g = self.g
-        rows, columns = msg.height, msg.width
         fan = pc2.read_points(msg, field_names=('x', 'y', 'z'), skip_nans=False)
         points = np.stack([fan['x'], fan['y'], fan['z']], -1).astype(np.float64)
         points[~np.isfinite(points).all(axis=-1)] = 0.0
-
-        (rotation, position), (rotation_end, position_end) = start, end
-        up = rotation[2]                       # world z axis in the sensor frame
-        surface = g('water_level') - position[2]
-        hit = points.any(axis=-1) & (points @ up < surface)
-        material = np.full(len(points), self.materials.unknown_id, np.uint8)
-        backscatter = np.full(len(points), g('backscatter_mu_db'))
-        if self.materials.available:
-            material[hit] = self.materials.classify(points[hit] @ rotation.T + position)[0]
-            backscatter = self.materials.table.mu_db[material]
-        strength = np.where(hit, 10.0 ** (backscatter / 20.0), 0.0)
-        if surface <= 0.0:                     # the sonar is out of the water
-            strength[:] = 0.0
-
-        points = points.reshape(rows, columns, 3)
-        signal, found = self.sonar.ping(
-            points, strength.reshape(rows, columns), up, max(surface, 0.0),
-            acoustics.fit_seafloor(points, hit.reshape(rows, columns), up),
-            (g('seed') << 32) + round(1000 * seconds(msg.header.stamp)),
-            rotation_end.T @ rotation, rotation_end.T @ (position - position_end))
-        self.publish(msg.header, up, signal, found, material)
+        signal, found, material = self.model.ping(
+            points.reshape(msg.height, msg.width, 3), start, end, seconds(msg.header.stamp))
+        self.publish(msg.header, start[0][2], signal, found, material)
         self.ping = (self.ping + 1) & 0xFFFFFFFF
         self.pings += 1
 
@@ -225,13 +158,12 @@ class Omniscan3DSim(Node):
         if stamp is None:
             return
         header = Header(frame_id=fan_header.frame_id, stamp=stamp)
-        distance = 0.5 * self.sound_speed * found['time']
+        distance = 0.5 * self.model.sound_speed * found['time']
         out = np.zeros(len(found), POINT_DTYPE)
         out['x'] = distance * np.cos(found['angle'])
         out['y'] = distance * np.sin(found['angle'])
         out['angle'], out['tof'], out['pwr'] = found['angle'], found['time'], found['power']
-        out['material'] = np.where(found['ray'] >= 0, material[found['ray']],
-                                   self.materials.unknown_id)
+        out['material'] = self.model.labels(found, material)
         out['path'] = found['path']
         self.points_pub.publish(make_cloud(header, out))
 
@@ -241,11 +173,11 @@ class Omniscan3DSim(Node):
         since_power_up = (stamp - self.power_up) & 0xFFFFFFFF
         thresholds = (g('pwr_high'), g('pwr_med'), g('pwr_low'))
         self.packet_pub.publish(UInt8MultiArray(data=encode_point_set(
-            self.ping, self.sound_speed, stamp, since_power_up, thresholds,
+            self.ping, self.model.sound_speed, stamp, since_power_up, thresholds,
             found['angle'], found['time'], found['power'])))
-        step_time = 2.0 * self.step / self.sound_speed
+        step_time = 2.0 * self.model.step / self.model.sound_speed
         self.info_pub.publish(UInt8MultiArray(data=encode_end_ping_info(
-            self.ping, self.range_min, g('range_max'), up, g('frequency'),
+            self.ping, self.model.range_min, g('range_max'), up, g('frequency'),
             round(1e6 * g('pulse_steps') * step_time), g('range_steps'),
             round(4.0 * g('frequency') * step_time), stamp, since_power_up)))
         if self.channel_pub is not None:

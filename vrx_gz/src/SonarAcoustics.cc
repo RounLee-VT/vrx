@@ -117,6 +117,16 @@ struct Way
 
   /// \brief Change of the angle in the fan over a rough surface [rad].
   double turn = 0.0;
+
+  /// \brief Along-track angle for the transmit beam [rad].
+  double track = 0.0;
+};
+
+/// \brief A plane: all points p with normal * p = offset.
+struct Plane
+{
+  Vector3d normal;
+  double offset;
 };
 
 /// \brief Sum of the echoes from a part of the rays.
@@ -135,6 +145,9 @@ class Ping
                const int64_t _rows, const int64_t _cols, const uint64_t _seed)
     : s(_settings), points(_points), strength(_strength), rows(_rows),
       cols(_cols), seed(_seed), up(_scene.up), surface(_scene.surface),
+      across(up.cross(Vector3d::UnitZ()).normalized()),
+      waves(_scene.waves), waveCount(_scene.waveCount),
+      waveStart(_scene.waveStart), waveStep(_scene.waveStep),
       bottomNormal(_scene.bottomNormal), bottomOffset(_scene.bottomOffset),
       rotation(Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(
           _scene.rotation)), translation(_scene.translation),
@@ -319,12 +332,27 @@ class Ping
     return Vector3d(p[0], p[1], p[2]);
   }
 
-  /// \brief Mirror a point at the water surface or the seafloor.
-  private: Vector3d MirrorAtSurface(const Vector3d &_p) const
+  /// \brief The water surface at a horizontal distance from the sonar.
+  private: Plane Water(const double _distance) const
   {
-    return _p + 2.0 * (surface - up.dot(_p)) * up;
+    if (waveCount < 2)
+      return {up, surface};
+    const double place = std::clamp((_distance - waveStart) / waveStep, 0.0,
+                                    static_cast<double>(waveCount - 1));
+    const int64_t i = std::min(static_cast<int64_t>(place), waveCount - 2);
+    const auto value = [&](const int _k)
+    {
+      const double left = waves[3 * i + _k], right = waves[3 * i + 3 + _k];
+      return left + (place - i) * (right - left);
+    };
+    const double slope = value(1);
+    const Vector3d normal = up - slope * across - value(2) * up.cross(across);
+    const double length = normal.norm();
+    return {normal / length,
+            (surface + value(0) - slope * _distance) / length};
   }
 
+  /// \brief Mirror a point at the seafloor.
   private: Vector3d MirrorAtBottom(const Vector3d &_p) const
   {
     return _p - 2.0 * (bottomNormal.dot(_p) + bottomOffset) * bottomNormal;
@@ -387,59 +415,76 @@ class Ping
     }
   }
 
-  /// \brief The ways between the sonar and a scatterer.
+  /// \brief A reflection at a facet of a rough surface.
+  ///
+  /// The slope of the facet turns the direction at the sonar and makes the path
+  /// longer. A slope across the plane of the path acts with the sine of the
+  /// grazing angle.
+  /// \param[in] _slope Standard deviation of the slope of the surface.
+  /// \param[in] _near Share of the path between the sonar and the facet.
+  /// \param[in] _grazing Sine of the grazing angle.
+  private: static void Bounce(Way &_way, const double _slope, const double _near,
+                              const double _grazing, Random &_random)
+  {
+    const double turn = 2.0 * _slope * _random.Normal() * (1.0 - _near);
+    const double side =
+        2.0 * _slope * _random.Normal() * _grazing * (1.0 - _near);
+    _way.turn += turn;
+    _way.detour += 0.5 * (turn * turn + side * side) * _way.position.norm() *
+                   _near / (1.0 - _near);
+  }
+
+  /// \brief The ways between the sonar and a scatterer, with new facets at
+  /// every call: the surface has moved before the echo comes back.
   private: std::array<Way, 4> Ways(const Vector3d &_position,
                                    const Vector3d &_normal,
                                    Random &_random) const
   {
     std::array<Way, 4> ways;
-    const double depth = surface - up.dot(_position);
+    std::array<Vector3d, 4> water;
     const double height = bottomNormal.dot(_position) + bottomOffset;
 
     // Direct
     ways[0].position = _position;
     ways[0].pressure = 1.0;
 
-    // Over the water surface. The slope of the facet that reflects the sound
-    // turns the direction at the sonar and makes the path longer, both seen
-    // from the facet at a share `near` of the path.
-    auto bounce = [](Way &_way, const double _length, const double _near,
-                     const double _slope)
-    {
-      const double turn = 2.0 * _slope * (1.0 - _near);
-      _way.turn += turn;
-      _way.detour += 0.5 * turn * turn * _length * _near / (1.0 - _near);
-    };
-    if (s.surfaceReflection > 0.0 && surface > 0.0)
-    {
-      ways[1].position = this->MirrorAtSurface(_position);
-      ways[1].pressure = s.surfaceReflection;
-      bounce(ways[1], ways[1].position.norm(), surface / (surface + depth),
-             s.surfaceSlope * _random.Normal());
-    }
-
     // Over the seafloor, only for scatterers above it
     if (s.bottomReflection > 0.0 && bottomOffset > 0.0 && height > kMinHeight)
     {
       ways[2].position = this->MirrorAtBottom(_position);
       ways[2].pressure = s.bottomReflection;
-      bounce(ways[2], ways[2].position.norm(),
-             bottomOffset / (bottomOffset + height),
-             s.bottomSlope * _random.Normal());
+      const double vertical = bottomOffset + height;
+      Bounce(ways[2], s.bottomSlope, bottomOffset / vertical,
+             vertical / ways[2].position.norm(), _random);
     }
 
-    // From the sonar over the seafloor and then the water surface
-    if (ways[1].pressure > 0.0 && s.bottomReflection > 0.0 &&
-        bottomOffset > 0.0)
+    // Over the water surface, and from the sonar over the seafloor and then the
+    // water surface. The height and the slope of the waves count where the sound
+    // is reflected.
+    for (int i = 1; i < 4 && s.surfaceReflection > 0.0 && surface > 0.0; i += 2)
     {
-      ways[3].position = this->MirrorAtBottom(ways[1].position);
-      ways[3].pressure = s.surfaceReflection * s.bottomReflection;
-      const double length = ways[3].position.norm();
-      const double vertical = 2.0 * (bottomOffset + surface) + depth - surface;
-      bounce(ways[3], length, bottomOffset / vertical,
-             s.bottomSlope * _random.Normal());
-      bounce(ways[3], length, 1.0 - depth / vertical,
-             s.surfaceSlope * _random.Normal());
+      const double below = i == 1 ? 0.0 : 2.0 * bottomOffset;
+      if (i == 3 && (s.bottomReflection <= 0.0 || bottomOffset <= 0.0))
+        break;
+      const double level = surface - up.dot(_position);
+      const double share = (below + surface) / (below + surface + level);
+      const Plane plane = this->Water(share * across.dot(_position));
+      const double depth = plane.offset - plane.normal.dot(_position);
+      if (plane.offset <= 0.0 || depth <= 0.0)
+        continue;
+      water[i] = plane.normal;
+      ways[i].position = _position + 2.0 * depth * plane.normal;
+      ways[i].pressure = s.surfaceReflection;
+      const double vertical = below + plane.offset + depth;
+      if (i == 3)
+      {
+        ways[i].position = this->MirrorAtBottom(ways[i].position);
+        ways[i].pressure *= s.bottomReflection;
+        Bounce(ways[i], s.bottomSlope, bottomOffset / vertical,
+               vertical / ways[i].position.norm(), _random);
+      }
+      Bounce(ways[i], s.surfaceSlope, 1.0 - depth / vertical,
+             vertical / ways[i].position.norm(), _random);
     }
 
     // Spreading, absorption and the angle at the scatterer (Lambert)
@@ -453,10 +498,16 @@ class Ping
       if (i >= 2)
         direction -= 2.0 * bottomNormal.dot(direction) * bottomNormal;
       if (i % 2 == 1)
-        direction -= 2.0 * up.dot(direction) * up;
+        direction -= 2.0 * water[i].dot(direction) * water[i];
       way.pressure *= std::sqrt(std::max(std::abs(_normal.dot(direction)),
                                          kMinCosine)) *
                       FromDb(-s.absorption * length) / length;
+      // The transmit beam is much narrower along track than the spread of the
+      // directions after a rough reflection. The reflected beam therefore
+      // reaches seafloor beside the fan of rays, further away the more the fan
+      // leans. The receivers hear it from there as well, so its energy is given
+      // to the scatterers inside the fan.
+      way.track = std::asin(_position.z() / length);
     }
     return ways;
   }
@@ -466,12 +517,12 @@ class Ping
                              const double _pressure, const int32_t _ray,
                              Random &_random, Part &_part) const
   {
-    const std::array<Way, 4> ways = this->Ways(_position, _normal, _random);
+    const std::array<Way, 4> outward = this->Ways(_position, _normal, _random);
+    const std::array<Way, 4> homeward = this->Ways(_position, _normal, _random);
     const std::array<double, 4> reflection{
         1.0, s.surfaceReflection, s.bottomReflection,
         s.surfaceReflection * s.bottomReflection};
 
-    // Both ways of a path share the random phase of its rough reflections.
     struct End
     {
       double length = 0.0;
@@ -483,29 +534,27 @@ class Ping
     std::array<End, 4> out, back;
     for (int i = 0; i < 4; ++i)
     {
-      const Way &way = ways[i];
-      if (way.pressure <= 0.0)
+      const Way &there = outward[i];
+      if (there.pressure <= 0.0)
         continue;
-      const double phase = i == 0 ? 0.0 : 2.0 * M_PI * _random.Uniform();
-      const double real = way.pressure * std::cos(phase);
-      const double imag = way.pressure * std::sin(phase);
-
-      const Vector3d &p = way.position;
-      out[i].length = p.norm() + way.detour;
-      out[i].real = real;
-      out[i].imag = imag;
-      const double fan = std::atan2(p.y(), p.x()) + way.turn;
-      const double track = std::asin(p.z() / p.norm());
+      // Rough reflections have a random phase.
+      double phase = i == 0 ? 0.0 : 2.0 * M_PI * _random.Uniform();
+      const Vector3d &p = there.position;
+      out[i].length = p.norm() + there.detour;
+      out[i].real = there.pressure * std::cos(phase);
+      out[i].imag = there.pressure * std::sin(phase);
+      const double fan = std::atan2(p.y(), p.x()) + there.turn;
       const double loss =
           s.txEdgeLoss * std::pow(fan / s.txHalfAngle, 2) +
-          3.0 * std::pow(track / (0.5 * s.alongTrackBeam), 2);
+          3.0 * std::pow(there.track / (0.5 * s.alongTrackBeam), 2);
       out[i].transmit = FromDb(-loss);
 
       // The sonar has moved on when the echo arrives.
+      const Way &home = homeward[i];
       const double share = 2.0 * out[i].length / s.soundSpeed / window;
       const Vector3d q = p + share * (rotation * p + translation);
-      back[i].length = q.norm() + way.detour;
-      const double arrival = std::atan2(q.y(), q.x()) + way.turn;
+      back[i].length = q.norm() + home.detour;
+      const double arrival = std::atan2(q.y(), q.x()) + home.turn;
       back[i].sine = std::hypot(q.x(), q.y()) / q.norm() * std::sin(arrival);
       // Directivity of receivers that fill the array. Nothing is received
       // from behind.
@@ -513,8 +562,9 @@ class Ping
                          s.elementSpacing * back[i].sine;
       const double receive = std::cos(arrival) <= 0.0 ? 0.0 :
           std::abs(lag) < 1e-6 ? 1.0 : std::sin(lag) / lag;
-      back[i].real = receive * real;
-      back[i].imag = receive * imag;
+      phase = i == 0 ? 0.0 : 2.0 * M_PI * _random.Uniform();
+      back[i].real = receive * home.pressure * std::cos(phase);
+      back[i].imag = receive * home.pressure * std::sin(phase);
     }
 
     const double real = _pressure * _random.Normal() / std::sqrt(2.0);
@@ -541,7 +591,7 @@ class Ping
 
       for (int i = 0; i < 4; ++i)
       {
-        if (ways[i].pressure <= 0.0 ||
+        if (outward[i].pressure <= 0.0 ||
             reflection[i] * reflection[j] < kMinReflection)
         {
           continue;
@@ -612,6 +662,11 @@ class Ping
   private: const uint64_t seed;
   private: const Vector3d up;
   private: const double surface;
+  private: const Vector3d across;
+  private: const float *waves;
+  private: const int64_t waveCount;
+  private: const double waveStart;
+  private: const double waveStep;
   private: const Vector3d bottomNormal;
   private: const double bottomOffset;
   private: const Eigen::Matrix3d rotation;

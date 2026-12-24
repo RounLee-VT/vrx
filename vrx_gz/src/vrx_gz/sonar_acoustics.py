@@ -37,7 +37,17 @@ class Scene(ctypes.Structure):
     _fields_ = [
         ('up', ctypes.c_double * 3), ('surface', ctypes.c_double),
         ('bottom_normal', ctypes.c_double * 3), ('bottom_offset', ctypes.c_double),
-        ('rotation', ctypes.c_double * 9), ('translation', ctypes.c_double * 3)]
+        ('rotation', ctypes.c_double * 9), ('translation', ctypes.c_double * 3),
+        ('waves', ctypes.c_void_p), ('wave_count', ctypes.c_int64),
+        ('wave_start', ctypes.c_double), ('wave_step', ctypes.c_double)]
+
+
+def fan_directions(up):
+    """Horizontal unit vectors in the sensor frame: across the track, in the fan, and
+    along the track."""
+    across = np.cross(up, [0.0, 0.0, 1.0])
+    across /= np.linalg.norm(across)
+    return across, np.cross(up, across)
 
 
 def fit_seafloor(points, valid, up):
@@ -52,8 +62,7 @@ def fit_seafloor(points, valid, up):
     row, height = row[height < 0.0], height[height < 0.0]
     if len(row) < 10:
         return up, 0.0
-    across = np.cross(up, [0.0, 0.0, 1.0])     # horizontal direction in the fan
-    across /= np.linalg.norm(across)
+    across, _ = fan_directions(up)
     y = row @ across
     # Depth at the nadir, or as close to it as the fan sees
     nearest = np.abs(y) <= np.abs(y).min() + 0.5
@@ -94,18 +103,22 @@ class SonarAcoustics:
             raise RuntimeError('sonar_acoustics.py does not match libSonarAcoustics.so')
 
     def ping(self, points, strength, up, surface, bottom, seed,
-             rotation=np.eye(3), translation=np.zeros(3)):
+             rotation=np.eye(3), translation=np.zeros(3), waves=None):
         """Simulate one ping.
 
         points       hits of the rays in the sensor frame, (rows, columns, 3) [m]
         strength     backscattered pressure per root of the area, (rows, columns),
                      0 where a ray has no hit
-        up, surface  unit vector to the zenith, height of the water surface over
-                     the sonar [m]
+        up, surface  unit vector to the zenith, height of the mean water surface
+                     over the sonar [m]
         bottom       (normal, distance) from fit_seafloor
         rotation, translation
                      change of the sonar frame during the receive window: a point
                      p at transmission is at rotation @ p + translation at its end
+        waves        None: flat water. Else the waves on the line that the fan cuts
+                     out of the surface: (values, start, step). values has a row for
+                     every distance start + i * step [m] in the first direction of
+                     fan_directions(): elevation [m], slopes in both directions
 
         Returns the complex signal (channels, range steps) and an array of
         DETECTION, at most one per range step.
@@ -121,6 +134,10 @@ class SonarAcoustics:
         scene.bottom_normal[:], scene.bottom_offset = bottom
         scene.rotation[:] = (np.asarray(rotation) - np.eye(3)).ravel()
         scene.translation[:] = translation
+        if waves is not None:
+            values, scene.wave_start, scene.wave_step = waves
+            values = np.ascontiguousarray(values, np.float32)
+            scene.waves, scene.wave_count = values.ctypes.data, len(values)
         signal = np.zeros((self.settings.channels, self.settings.range_steps), np.complex64)
         found = np.zeros(self.settings.range_steps, DETECTION)
         count = self.library.SonarPing(

@@ -171,6 +171,50 @@ def test_multipath_of_the_seafloor(surface, bottom, path):
     assert np.mean(error < 0.06) > 0.9
 
 
+def test_waves_tilt_the_mirror():
+    # Waves that are a tilted plane give the echoes of a sonar under flat water that is
+    # tilted. Nothing of the seafloor is close to the surface.
+    points, strength, up = seafloor(5.0, 70.0)
+    keep = points @ up < -4.0
+    strength = strength * keep
+    height, slope = 1.0, 0.1
+    distance = np.arange(-60.0, 60.0, 0.5)
+    waves = (np.stack([slope * distance, np.full(240, slope), np.zeros(240)], 1), -60.0, 0.5)
+    across, along = acoustics.fan_directions(up)
+    tilted = (up - slope * across) / math.hypot(1.0, slope)
+    model = sonar(surface_reflection=0.9, bottom_reflection=0.5)
+    signal, _ = model.ping(points, strength, up, height, (up, 5.0), 1, waves=waves)
+    same, _ = model.ping(points, strength, tilted, height / math.hypot(1.0, slope), (up, 5.0), 1)
+    flat, _ = model.ping(points, strength, up, height, (up, 5.0), 1)
+    level = np.abs(same).max()
+    assert np.abs(signal - same).max() < 0.01 * level
+    assert np.abs(signal - flat).max() > 0.1 * level
+    # The directions are horizontal, and the first one is in the fan (x and y)
+    assert across @ up == pytest.approx(0.0, abs=1e-12) and across[2] == 0.0
+    assert along == pytest.approx([0.0, 0.0, 1.0]) or along == pytest.approx([0.0, 0.0, -1.0])
+
+
+def test_echoes_over_the_surface_do_not_depend_on_the_lean():
+    # A fan that leans over the bow: over a flat mirror the beam would miss the seafloor
+    # that it sees directly. Rough water spreads the sound much wider than the beam.
+    def level(lean_deg):
+        lean = math.radians(lean_deg)
+        turn = np.array([[math.cos(lean), 0.0, math.sin(lean)], [0.0, 1.0, 0.0],
+                         [-math.sin(lean), 0.0, math.cos(lean)]])
+        points, strength, up = seafloor(3.0, 0.0)
+        rays = points / np.maximum(np.linalg.norm(points, axis=-1), 1e-9)[..., None]
+        up = turn @ up
+        down = -(rays @ up)
+        points = np.where((down > 0.02)[..., None], rays * (3.0 / np.maximum(down, 0.02))[..., None],
+                          0.0)
+        strength = np.where(down > 0.02, strength.max(), 0.0)
+        power = [np.mean([np.abs(sonar(surface_reflection=part, surface_slope=0.1).ping(
+            points, strength, up, 0.7, NO_FLOOR, seed)[0][:, 150:500]) ** 2
+                          for seed in range(40)]) for part in (0.0, 1.0)]
+        return power[1] / power[0] - 1.0
+    assert level(2.0) == pytest.approx(level(0.0), rel=0.25)
+
+
 def test_wrong_sound_speed():
     points, strength = target(12.0, 30.0)
     _, found = sonar(assumed_sound_speed=1530.0).ping(
