@@ -4,10 +4,15 @@
 Gazebo only delivers the geometry: a fan of rays that is wider than the beam
 of the sonar. For every ping this node covers the hit surfaces with point
 scatterers and lets src/SonarAcoustics.cc add up their echoes as complex
-pressure on the 16 receivers, then finds range and angle of the echoes with a
-beamformer. Speckle, the limited angular resolution, noise, echoes over the
-water surface and the seafloor, and the motion of the vessel until an echo
-arrives therefore act on the points as in a real sonar.
+pressure on the 16 receivers. A beamformer then finds the angle of the strongest
+echo in every range step. Speckle, the limited angular resolution, noise, echoes
+over the water surface and the seafloor, and the motion of the vessel until an
+echo arrives therefore act on the points as in a real sonar.
+
+One angle per range step is what the device reports: in its four public
+recordings all travel times are different, and no angle is beyond 59 deg. Of two
+echoes from the same range, one to port and one to starboard, only the stronger
+one becomes a point. This matters most for a sonar that looks straight down.
 
 Outputs, with the time of transmission as stamp:
   points           PointCloud2 in the sensor frame (x boresight, y positive
@@ -26,7 +31,7 @@ echoes too: use pwr_med as cut-off for most applications, pwr_high is the level
 of the vendor's public recordings.
 
 Calibration: noise and pwr_high (one free value, their difference), and the two
-reflection factors were adjusted to the four public recordings. The array
+reflection factors were adjusted to these recordings. The array
 spacing of half a wavelength, pwr_med and pwr_low are assumptions, all other
 values are vendor specifications or formulas from the literature.
 """
@@ -85,12 +90,13 @@ class Omniscan3DSim(Node):
         p('element_spacing', 0.00166)          # [m]
         p('tx_edge_loss_db', 10.0)             # at +/- 45 deg
         p('along_track_beam_deg', 0.8)         # -3 dB, transmitter
-        p('noise_db', -164.0)                  # in 1 Hz, re source level at 1 m
+        p('max_angle_deg', 59.0)               # from the boresight
+        p('noise_db', -165.0)                  # in 1 Hz, re source level at 1 m
         p('pwr_high', 16.0)                    # [dB over noise]
         p('pwr_med', 13.0)
         p('pwr_low', 10.0)
         # Simulation
-        p('surface_reflection', 0.2)           # reflected part of the pressure
+        p('surface_reflection', 0.4)           # reflected part of the pressure
         p('bottom_reflection', 0.2)
         p('bottom_slope', 0.1)                 # roughness of the seafloor
         p('density', 20.0)                     # scatterers per range step
@@ -118,8 +124,8 @@ class Omniscan3DSim(Node):
             bottom_reflection=g('bottom_reflection'),
             surface_slope=water.surface_slope(g('wind_speed')),
             bottom_slope=g('bottom_slope'), density=g('density'), threshold=g('pwr_low'),
-            sidelobe_margin=10.0, channels=g('channels'), range_steps=g('range_steps'),
-            threads=g('threads'))
+            max_angle=math.radians(g('max_angle_deg')), channels=g('channels'),
+            range_steps=g('range_steps'), threads=g('threads'))
         self.materials = MaterialMap(g('world'))
         if not self.materials.available:
             self.get_logger().warn(f"no material map for world '{g('world')}': "

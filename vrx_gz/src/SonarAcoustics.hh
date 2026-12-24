@@ -29,6 +29,8 @@
 /// channel. Interference between the scatterers of one range step (speckle),
 /// the limited resolution of the array, noise and multipath then act on the
 /// detected points as they do in a real sonar, without a separate error model.
+/// Like the device, the detector gives one angle per range step, that of the
+/// strongest echo: echoes from other directions at the same range are lost.
 ///
 /// Sensor frame: x boresight, y along the array (positive angles), z along
 /// track. Pressure is relative to the source level at 1 m.
@@ -86,9 +88,8 @@ extern "C"
     /// \brief Lowest beam power of a detection [dB over noise].
     double threshold;
 
-    /// \brief Detections must be this close to the strongest beam of their
-    /// range step, which rejects side lobes [dB].
-    double sidelobeMargin;
+    /// \brief Echoes are searched up to this angle from the boresight [rad].
+    double maxAngle;
 
     /// \brief Number of receivers, range steps and threads.
     int64_t channels;
@@ -115,7 +116,7 @@ extern "C"
     double translation[3];
   };
 
-  /// \brief One detected echo.
+  /// \brief The strongest echo of a range step.
   struct SonarPoint
   {
     /// \brief Angle from the boresight [rad].

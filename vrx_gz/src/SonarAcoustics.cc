@@ -226,8 +226,8 @@ class Ping
 
     const double noisePower = this->Noise() * this->Noise();
     const double minimum = noisePower * std::pow(10.0, s.threshold / 10.0);
-    const double margin = std::pow(10.0, -s.sidelobeMargin / 10.0);
-    std::vector<std::vector<SonarPoint>> found(steps);
+    const double limit = std::sin(s.maxAngle);
+    std::vector<SonarPoint> found(steps, SonarPoint{0.0f, 0.0f, 0.0f, -1, -1});
     #pragma omp parallel for num_threads(s.threads)
     for (int i = 0; i < steps; ++i)
     {
@@ -253,12 +253,13 @@ class Ping
                        static_cast<double>(sumImag) * sumImag) / channels;
       }
 
-      const double lowest =
-          std::max(minimum, margin * *std::max_element(power.begin(), power.end()));
+      // Strongest peak in the sector
+      SonarPoint &point = found[i];
+      double strongest = 0.0, sine = 0.0;
       for (int beam = 1; beam < kBeams - 1; ++beam)
       {
-        if (power[beam] < lowest || power[beam] <= power[beam - 1] ||
-            power[beam] < power[beam + 1])
+        if (power[beam] < std::max(minimum, strongest) ||
+            power[beam] <= power[beam - 1] || power[beam] < power[beam + 1])
         {
           continue;
         }
@@ -266,31 +267,31 @@ class Ping
         const double left = std::log(power[beam - 1] / power[beam]);
         const double right = std::log(power[beam + 1] / power[beam]);
         const double shift = 0.5 * (left - right) / (left + right);
-        const double sine =
-            std::clamp((2.0 * (beam + shift) + 1.0) / kBeams - 1.0, -1.0, 1.0);
-
-        SonarPoint point;
-        point.angle = static_cast<float>(std::asin(sine));
-        point.time = static_cast<float>(
-            2.0 * (s.rangeMin + (i + 0.5) * step) / s.assumedSoundSpeed);
+        const double vertex = (2.0 * (beam + shift) + 1.0) / kBeams - 1.0;
+        if (std::abs(vertex) > limit)
+          continue;
+        strongest = power[beam];
+        sine = vertex;
         point.power = static_cast<float>(10.0 * std::log10(
-            power[beam] / noisePower) - 2.5 / std::log(10.0) *
+            strongest / noisePower) - 2.5 / std::log(10.0) *
             (left - right) * shift);
-        const Origin origin = this->FindOrigin(i, sine, power[beam]);
-        point.ray = origin.ray;
-        point.path = origin.path;
-        found[i].push_back(point);
       }
+      if (strongest == 0.0)
+        continue;
+
+      point.angle = static_cast<float>(std::asin(sine));
+      point.time = static_cast<float>(
+          2.0 * (s.rangeMin + (i + 0.5) * step) / s.assumedSoundSpeed);
+      const Origin origin = this->FindOrigin(i, sine, strongest);
+      point.ray = origin.ray;
+      point.path = origin.path;
     }
 
     int64_t count = 0;
-    for (const std::vector<SonarPoint> &pointsOfStep : found)
+    for (const SonarPoint &point : found)
     {
-      for (const SonarPoint &point : pointsOfStep)
-      {
-        if (count < _maxPoints)
-          _detections[count++] = point;
-      }
+      if (point.time > 0.0f && count < _maxPoints)
+        _detections[count++] = point;
     }
     return count;
   }

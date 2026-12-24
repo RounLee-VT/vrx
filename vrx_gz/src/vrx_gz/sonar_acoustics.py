@@ -27,7 +27,7 @@ class Settings(ctypes.Structure):
         'element_spacing', 'range_min', 'range_max', 'pulse_steps',
         'tx_edge_loss', 'tx_half_angle', 'along_track_beam',
         'surface_reflection', 'bottom_reflection', 'surface_slope', 'bottom_slope',
-        'density', 'threshold', 'sidelobe_margin')] + [
+        'density', 'threshold', 'max_angle')] + [
         (name, ctypes.c_int64) for name in ('channels', 'range_steps', 'threads')]
 
 
@@ -108,7 +108,7 @@ class SonarAcoustics:
                      p at transmission is at rotation @ p + translation at its end
 
         Returns the complex signal (channels, range steps) and an array of
-        DETECTION.
+        DETECTION, at most one per range step.
         """
         points = np.ascontiguousarray(points, np.float32)
         strength = np.ascontiguousarray(strength, np.float32)
@@ -122,7 +122,7 @@ class SonarAcoustics:
         scene.rotation[:] = (np.asarray(rotation) - np.eye(3)).ravel()
         scene.translation[:] = translation
         signal = np.zeros((self.settings.channels, self.settings.range_steps), np.complex64)
-        found = np.zeros(self.settings.range_steps * 4, DETECTION)
+        found = np.zeros(self.settings.range_steps, DETECTION)
         count = self.library.SonarPing(
             ctypes.byref(self.settings), ctypes.byref(scene), points.ctypes.data,
             strength.ctypes.data, rows, columns, seed, signal.ctypes.data,

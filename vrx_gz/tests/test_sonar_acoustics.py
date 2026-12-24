@@ -13,7 +13,7 @@ SETTINGS = dict(
     element_spacing=C / F / 2, range_min=1.0, range_max=31.0, pulse_steps=1.5,
     tx_edge_loss=10.0, tx_half_angle=math.radians(45.0), along_track_beam=math.radians(0.8),
     surface_reflection=0.0, bottom_reflection=0.0, surface_slope=0.0, bottom_slope=0.0,
-    density=20.0, threshold=12.0, sidelobe_margin=10.0,
+    density=20.0, threshold=12.0, max_angle=math.radians(59.0),
     channels=16, range_steps=1000, threads=2)
 STEP = 0.03
 
@@ -59,7 +59,7 @@ def strongest(found):
 NO_FLOOR = (up_vector(45.0), 0.0)
 
 
-@pytest.mark.parametrize('angle', [-60.0, -30.0, 0.0, 20.0, 60.0])
+@pytest.mark.parametrize('angle', [-55.0, -30.0, 0.0, 20.0, 55.0])
 def test_point_target(angle):
     points, strength = target(12.34, angle)
     # Boresight to the horizon, far below the surface
@@ -70,24 +70,32 @@ def test_point_target(angle):
     assert echo['path'] == acoustics.DIRECT and echo['ray'] == 0
 
 
-def test_angular_resolution():
-    # Two targets at the same range. The beam of 16 receivers is 6.4 deg wide.
-    # Random strengths hide the weaker target in some pings.
-    def share_found(gap):
-        (left, strength), (right, _) = (target(10.0, a) for a in (-gap / 2, gap / 2))
-        nothing = np.zeros((2, 1))      # a ray without a hit between the targets
-        points = np.concatenate([left, np.zeros((2, 1, 3)), right], 1)
-        both = np.concatenate([strength, nothing, strength], 1)
-        model = sonar(sidelobe_margin=12.0)
-        count = 0
-        for seed in range(100):
-            _, found = model.ping(points, both, up_vector(90.0), 100.0, NO_FLOOR, seed)
-            steps = np.round((found['time'] * C / 2 - 1.0) / STEP - 0.5)
-            angles = np.degrees(found['angle'][steps == 300])
-            count += all(np.any(np.abs(angles - a) < gap / 4) for a in (-gap / 2, gap / 2))
-        return count / 100
-    assert share_found(12.0) > 0.6
-    assert share_found(3.0) < 0.2
+def test_one_angle_per_range_step():
+    # Two targets at the same range. Their strength is random: in every ping the
+    # stronger one hides the other, half of the time the left one.
+    (left, strength), (right, _) = target(10.0, -15.0), target(10.0, 15.0)
+    points = np.concatenate([left, np.zeros((2, 1, 3)), right], 1)
+    both = np.concatenate([strength, np.zeros((2, 1)), strength], 1)     # no hit between them
+    model = sonar()
+    angles = []
+    for seed in range(200):
+        _, found = model.ping(points, both, up_vector(90.0), 100.0, NO_FLOOR, seed)
+        steps = np.round((found['time'] * C / 2 - 1.0) / STEP - 0.5)
+        assert len(np.unique(steps)) == len(steps)
+        angles += np.degrees(found['angle'][steps == 300]).tolist()
+    assert len(angles) == 200
+    # The side lobes of the other target move the peak.
+    assert np.mean(np.abs(np.abs(angles) - 15.0) < 1.5) > 0.95
+    assert np.mean(np.array(angles) < 0.0) == pytest.approx(0.5, abs=0.12)
+
+
+def test_sector():
+    # The seafloor under a sonar that looks straight down fills more than its sector.
+    points, strength, up = seafloor(3.0, tilt_deg=0.0)
+    model = sonar(noise=-165.0)
+    angles = np.concatenate([model.ping(points, strength, up, 1.0, NO_FLOOR, seed)[1]['angle']
+                             for seed in range(20)])
+    assert 58.0 < np.degrees(np.abs(angles)).max() <= 59.0
 
 
 def test_speckle():
@@ -134,13 +142,14 @@ def test_noise():
     (0.9, 0.0, acoustics.OVER_SURFACE), (0.9, 0.9, acoustics.OVER_BOTH)])
 def test_multipath_of_the_seafloor(surface, bottom, path):
     # Range and angle of the echoes follow from the mirror images: the vertical
-    # distance is unfolded and the horizontal one stays.
-    depth, height = 5.0, 1.0
-    points, strength, up = seafloor(depth)
+    # distance is unfolded and the horizontal one stays. The boresight is close to
+    # the horizon, so that echoes from above are in the sector.
+    depth, height, tilt = 5.0, 1.0, 70.0
+    points, strength, up = seafloor(depth, tilt)
     model = sonar(surface_reflection=surface, bottom_reflection=bottom)
     found = np.concatenate([
-        model.ping(points, strength, up, height, (up, depth), seed)[1] for seed in range(20)])
-    found = found[found['path'] == path]
+        model.ping(points, strength, up, height, (up, depth), seed)[1] for seed in range(60)])
+    found = found[found['path'] == path]        # where it is the strongest echo
     assert len(found) > 100
     y = np.linspace(0.0, 40.0, 1000)
     ways = {0: -depth, 1: depth + 2 * height}
@@ -155,7 +164,7 @@ def test_multipath_of_the_seafloor(surface, bottom, path):
                 curves.append(distance[:, None] * direction)
     curves = np.concatenate(curves)
     distance = found['time'] * C / 2
-    angle = found['angle'] - math.radians(45.0)
+    angle = found['angle'] - math.radians(90.0 - tilt)
     seen = np.stack([distance * np.cos(angle), distance * np.sin(angle)], -1)
     error = np.linalg.norm(seen[:, None] - curves[None], axis=-1).min(1) / distance
     assert np.median(error) < 0.02
