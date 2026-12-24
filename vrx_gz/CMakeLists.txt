@@ -234,6 +234,7 @@ if(BUILD_TESTING)
       survey_batch
       survey_lines
       survey_conditions
+      terrain
       vessels
       water)
     ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py

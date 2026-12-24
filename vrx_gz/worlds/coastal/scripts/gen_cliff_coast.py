@@ -34,7 +34,7 @@ import os
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
+from scipy import integrate, ndimage
 
 import terrain_lib as tl
 from gen_synthetic import GT, MODELS, WORLDS, fixed_noise, smoothstep
@@ -160,23 +160,27 @@ def build_face(ep):
     return P, N, UV, face
 
 
-def stack_geometry(k, st, ep, ground_fn):
+def stack_geometry(k, st, ep, bed_z):
+    """bed_z: ground at the stack in epoch 0. Where only talus gathers around a
+    stack or its top is lost, the rest of the rock is the same in every epoch."""
     yc, n = cliff_line(np.array([st['x'] - 1, st['x'], st['x'] + 1]))
     cx = st['x'] + n[1, 0] * st['off']
     cy = yc[1] + n[1, 1] * st['off']
-    zb = ground_fn(cx, cy) - 1.5
+    zb = bed_z - 1.5
     h = ep['stack_h'].get(k, st['h'])
     ztop = zb + 1.5 + h
     nth = 72
     th = np.linspace(0, 2 * np.pi, nth + 1)
-    nzs = max(4, int(math.ceil((ztop - zb) / 0.5)) + 1)
-    zs = np.linspace(zb, ztop, nzs)
+    height = 1.5 + st['h']
+    levels = np.linspace(zb, zb + height, max(4, int(math.ceil(height / 0.5)) + 1))
+    zs = np.append(levels[levels < ztop - 1e-6], ztop)
     TH, ZZ = np.meshgrid(th, zs)
     rng = np.random.default_rng(st['seed'])
     ph = rng.uniform(0, 2 * np.pi, 3)
     ang = (0.15 * np.sin(3 * TH + ph[0]) + 0.08 * np.sin(5 * TH + ph[1])
            + 0.05 * np.sin(9 * TH + ph[2]))
-    nz = fixed_noise((nzs, nth), 40 + st['seed'], (2.0, 3.0), 0.10)
+    nz = fixed_noise((len(levels), nth), 40 + st['seed'], (2.0, 3.0), 0.10)
+    nz = np.stack([np.interp(zs, levels, column) for column in nz.T], axis=1)
     nz = np.concatenate([nz, nz[:, :1]], axis=1)       # periodic seam
     taper = 1.0 - 0.18 * (ZZ - zb) / max(st['h'], 1.0)
     layer = 0.05 * np.sin(2 * np.pi * ZZ / 3.1)
@@ -208,7 +212,8 @@ def stack_geometry(k, st, ep, ground_fn):
     info = dict(index=k, centre_xy=[float(cx), float(cy)], base_z=float(zb),
                 top_z=float(ztop), height_above_bed=float(h),
                 mean_radius_profile=dict(z=zs.tolist(), r=R.mean(axis=1).tolist()),
-                volume_m3=float(np.trapezoid(np.pi * (R[:, :-1] ** 2).mean(axis=1), zs)))
+                volume_m3=float(integrate.trapezoid(
+                    np.pi * (R[:, :-1] ** 2).mean(axis=1), zs)))
     return [wall, cap], info
 
 
@@ -273,6 +278,14 @@ def build_ground(ep, face):
         'talus': talus,
     }
     return X, Y, z.astype(np.float32), y_back, masks, stacks_xy
+
+
+def stack_beds():
+    """Height of the ground at the centre of each stack in epoch 0."""
+    _, _, _, face = build_face(EPOCHS[0])
+    _, _, z, _, _, centres = build_ground(EPOCHS[0], face)
+    return [float(ndimage.map_coordinates(
+        z, [[(Y1 - y) / DX], [(x - X0) / DX]], order=1)[0]) for x, y in centres]
 
 
 def build_plateau(face):
@@ -406,7 +419,7 @@ def collision(name, uri):
       </collision>"""
 
 
-def generate_epoch(e, ep, sea_state):
+def generate_epoch(e, ep, sea_state, beds):
     world = f'cliff_coast_epoch{e}'
     name = f'cliff_coast_terrain_epoch{e}'
     root = os.path.join(MODELS, name)
@@ -418,9 +431,6 @@ def generate_epoch(e, ep, sea_state):
     Pf, Nf, UVf, face = build_face(ep)
     # --- ground (platform/seabed/beach), snapped landward edge
     X, Y, Zg, y_back, gmasks, _ = build_ground(ep, face)
-    gx = X[0]
-    ground_fn = lambda x, y: float(ndimage.map_coordinates(  # noqa: E731
-        Zg, [[(Y1 - y) / DX], [(x - X0) / DX]], order=1)[0])
     Ys = np.maximum(Y, y_back)
     keep_g = Y >= y_back
     cell_g = keep_g[:-1, :-1] | keep_g[1:, :-1] | keep_g[:-1, 1:] | keep_g[1:, 1:]
@@ -456,14 +466,14 @@ def generate_epoch(e, ep, sea_state):
     parts = tl.split_grid(Pf, Nf, UVf, None, block=256)
     stack_info, stack_parts = [], []
     for k, st in enumerate(STACKS):
-        p, info = stack_geometry(k, st, ep, ground_fn)
+        p, info = stack_geometry(k, st, ep, beds[k])
         stack_parts += p
         stack_info.append(info)
     nv, nt = tl.write_parts_obj(os.path.join(mdir, 'cliff.obj'), parts + stack_parts,
                                 'cliff.png')
     cparts = tl.split_grid(Pf[::2, ::2], Nf[::2, ::2], None, None, block=256)
     for k, st in enumerate(STACKS):
-        p, _ = stack_geometry(k, st, ep, ground_fn)
+        p, _ = stack_geometry(k, st, ep, beds[k])
         cparts += p
     ccnv, ccnt = tl.write_parts_obj(os.path.join(mdir, 'cliff_collision.obj'), cparts)
     print(f'  cliff   {nv} v / {nt} t   (collision {ccnt} t)')
@@ -520,7 +530,7 @@ def generate_epoch(e, ep, sea_state):
                         r=face['rtab'].astype(np.float32), z_top=face['ztop'],
                         y_c=face['yc'], normal=face['n'])
     pts = np.vstack([Pg[keep_g].reshape(-1, 3), Pp[keep_p].reshape(-1, 3),
-                     Pf.reshape(-1, 3)])
+                     Pf.reshape(-1, 3), *[part['v'] for part in stack_parts]])
     np.savez_compressed(base + '_mesh_points.npz', xyz=pts.astype(np.float32))
     save_overview(base + '.png', world, ep, Zg, keep_g, Zp, keep_p, face, stack_info)
     return dict(Zg=Zg, keep_g=keep_g, face=face, stacks=stack_info)
@@ -604,7 +614,8 @@ def main():
     p.add_argument('--epochs', type=int, nargs='*', default=sorted(EPOCHS))
     args = p.parse_args()
     os.makedirs(GT, exist_ok=True)
-    res = {e: generate_epoch(e, EPOCHS[e], args.sea_state) for e in args.epochs}
+    beds = stack_beds()
+    res = {e: generate_epoch(e, EPOCHS[e], args.sea_state, beds) for e in args.epochs}
     if all(e in res for e in (0, 1, 2)):
         change_products(res)
 

@@ -52,7 +52,8 @@ if [ "$SKIP_OV" -eq 0 ]; then
     $PY gen_ocean_view.py
   else
     echo "!! rasterio not installed: skipping ocean_view_norfolk"
-    echo "   (pip install rasterio, then: $PY gen_ocean_view.py)"
+    echo "   (pip install rasterio, then run this script again)"
+    SKIP_OV=1
   fi
 else
   echo "== skipping ocean_view_norfolk (--skip-ocean-view)"
