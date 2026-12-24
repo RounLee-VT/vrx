@@ -154,8 +154,9 @@ def launch(context, *args, **kwargs):
     robot.topic_overrides = {
         'sensors/lidars/lidar_wamv_sensor/points':
             'sensors/lidars/lidar_wamv_sensor/points_instantaneous',
-        'sensors/gps/gps/fix': 'ground_truth/gps/fix',
-        'sensors/imu/imu/data': 'ground_truth/imu'}
+        'sensors/gps/gps/fix': 'ground_truth/gps/fix'}
+    if not cfg('urdf'):         # another robot has the noise of its IMU in Gazebo
+        robot.topic_overrides['sensors/imu/imu/data'] = 'ground_truth/imu'
 
     actions = [LogInfo(msg=f"Survey conditions: {os.path.join(log_dir, 'survey.yaml')}")]
     if 'GZ_IP' not in os.environ:
@@ -195,6 +196,7 @@ def launch(context, *args, **kwargs):
                          'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
                          'self_box_max': [float(v) for v in vessel['sensors']['self_box'][1]],
                          'time_offset': conditions['time_offset']['lidar'],
+                         'range_noise': 0.0 if cfg('urdf') else 0.01,
                          'seed': seed, 'scan_mode': lidar_scan_mode}]))
         gnss = dict(conditions['gnss'])
         gnss['outages'] = json.dumps(gnss.get('outages', []))
@@ -203,12 +205,13 @@ def launch(context, *args, **kwargs):
             name='gnss_sim', output='screen',
             parameters=[{'use_sim_time': True, 'seed': seed,
                          'time_offset': conditions['time_offset']['gnss'], **gnss}]))
-        actions.append(Node(
-            package='vrx_gz', executable='imu_sim.py',
-            name='imu_sim', output='screen',
-            parameters=[{'use_sim_time': True, 'seed': seed,
-                         'time_offset': conditions['time_offset']['imu'],
-                         **conditions['imu']}]))
+        if not cfg('urdf'):
+            actions.append(Node(
+                package='vrx_gz', executable='imu_sim.py',
+                name='imu_sim', output='screen',
+                parameters=[{'use_sim_time': True, 'seed': seed,
+                             'time_offset': conditions['time_offset']['imu'],
+                             **conditions['imu']}]))
         actions.append(Node(
             package='vrx_gz', executable='omniscan3d_sim.py',
             name='omniscan3d_sim', output='screen',
@@ -306,7 +309,8 @@ def generate_launch_description():
         DeclareLaunchArgument('paused', default_value='false'),
         DeclareLaunchArgument('extra_gz_args', default_value=''),
         DeclareLaunchArgument('urdf', default_value='',
-                              description='robot xacro (default: survey vessel)'),
+                              description='another robot (xacro), with its own noise of IMU and '
+                                          'LiDAR; without the conditions that act on the hull'),
     ]
     for k in ['x', 'y', 'z', 'R', 'P', 'yaw']:
         args.append(DeclareLaunchArgument(
