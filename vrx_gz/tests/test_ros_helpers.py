@@ -6,8 +6,12 @@ import sys
 import time
 
 from builtin_interfaces.msg import Time
+from geometry_msgs.msg import TransformStamped
+import numpy as np
+import rclpy
+from tf2_msgs.msg import TFMessage
 
-from vrx_gz.ros_helpers import shift_stamp
+from vrx_gz.ros_helpers import TransformReader, shift_stamp
 
 NODE = """
 from rclpy.node import Node
@@ -32,6 +36,29 @@ def test_shifted_stamps():
 
 def test_no_stamps_before_zero():
     assert shift_stamp(Time(sec=0, nanosec=4_000_000), -0.02) is None
+
+
+def test_all_waiting_transforms_are_read_at_once():
+    rclpy.init(domain_id=77)            # away from the /tf of a running simulation
+    reader = TransformReader()
+    node = rclpy.create_node('example_node')
+    publisher = node.create_publisher(TFMessage, '/tf', 500)
+    while not publisher.get_subscription_count():
+        time.sleep(0.01)
+    stamps = [Time(sec=1, nanosec=1_000_000 * i) for i in range(500)]
+    for i, stamp in enumerate(stamps):
+        transform = TransformStamped(child_frame_id='vessel')
+        transform.header.frame_id, transform.header.stamp = 'world', stamp
+        transform.transform.translation.x = float(i)
+        publisher.publish(TFMessage(transforms=[transform]))
+    time.sleep(0.2)
+    assert reader.lookup('world', 'vessel', stamps[0]) is None
+    reader.update()
+    for i, stamp in enumerate(stamps):
+        rotation, position = reader.lookup('world', 'vessel', stamp)
+        assert np.array_equal(rotation, np.eye(3)) and position.tolist() == [i, 0.0, 0.0]
+    node.destroy_node()
+    rclpy.shutdown()
 
 
 def test_node_stops_cleanly_after_several_interrupts():

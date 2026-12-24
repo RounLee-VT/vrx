@@ -36,14 +36,26 @@ def returns(points, reflectivity, normals=None, **kwargs):
 class LidarReturnTests(unittest.TestCase):
     def test_normals_of_a_tilted_plane(self):
         P, _, normal = scan_plane([1.0, 0.4, -0.3], 20.0)
-        n, ok = grid_normals(P, np.ones(P.shape[:2], bool))
+        everywhere = np.ones(P.shape[:2], bool)
+        n, ok = grid_normals(P, everywhere, everywhere)
+        self.assertEqual(len(n), everywhere.sum())
         self.assertTrue(ok.all())
         self.assertTrue(np.allclose(np.abs(n @ normal), 1.0, atol=1e-6))
+
+    def test_normals_of_a_part_of_the_points(self):
+        P, _, _ = scan_plane([1.0, 0.4, -0.3], 20.0)
+        everywhere = np.ones(P.shape[:2], bool)
+        wanted = np.random.default_rng(1).random(P.shape[:2]) < 0.2
+        n, ok = grid_normals(P, everywhere, everywhere)
+        part, ok_part = grid_normals(P, everywhere, wanted)
+        self.assertTrue(np.array_equal(part, n[wanted.ravel()]))
+        self.assertTrue(np.array_equal(ok_part, ok[wanted.ravel()]))
 
     def test_normals_do_not_bridge_a_depth_step(self):
         P, _, _ = scan_plane([1.0, 0.0, 0.0], 20.0)
         P[:, 20:] *= 2.0                                # second wall 20 m behind
-        n, ok = grid_normals(P, np.ones(P.shape[:2], bool))
+        everywhere = np.ones(P.shape[:2], bool)
+        n, ok = grid_normals(P, everywhere, everywhere)
         self.assertTrue(ok.all())
         self.assertTrue(np.allclose(np.abs(n[..., 0]), 1.0, atol=1e-6))
 

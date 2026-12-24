@@ -46,13 +46,12 @@ from rclpy.time import Duration, Time
 from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 from std_msgs.msg import Header, UInt8MultiArray
-import tf2_ros
 
 from vrx_gz import sonar_acoustics as acoustics
 from vrx_gz import water
 from vrx_gz.coastal_materials import MaterialMap
 from vrx_gz.omniscan3d import encode_end_ping_info, encode_point_set
-from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds, shift_stamp
+from vrx_gz.ros_helpers import TransformReader, make_cloud, run_node, seconds, shift_stamp
 
 POINT_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'angle', 'tof', 'pwr', 'pt_type', 'material', 'path'],
@@ -137,8 +136,7 @@ class Omniscan3DSim(Node):
         self.window_end = -math.inf
         self.fans = self.pings = self.without_tf = 0
         self.reported = (0, 0, 0)
-        self.tf_buffer = tf2_ros.Buffer()
-        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        self.transforms = TransformReader()
         self.points_pub = self.create_publisher(PointCloud2, g('output_topic'), 5)
         self.packet_pub = self.create_publisher(UInt8MultiArray, g('packet_topic'), 5)
         self.info_pub = self.create_publisher(UInt8MultiArray, g('ping_info_topic'), 5)
@@ -165,15 +163,6 @@ class Omniscan3DSim(Node):
             self.get_logger().info(f'{pings} pings for {fans} fans: the next ping waits for the '
                                    f'end of the window of {1000 * self.window:.0f} ms')
 
-    def lookup(self, frame, time):
-        """(R, t) world <- frame, or None. Does not wait, see lidar_sim.py."""
-        try:
-            tf = self.tf_buffer.lookup_transform(self.g('world_frame'), frame, time)
-        except tf2_ros.TransformException:
-            return None
-        t = tf.transform.translation
-        return quat_to_matrix(tf.transform.rotation), np.array([t.x, t.y, t.z])
-
     def cb(self, msg):
         now = seconds(msg.header.stamp)
         if self.pending and now <= seconds(self.pending[-1].header.stamp):
@@ -185,11 +174,13 @@ class Omniscan3DSim(Node):
         self.window_end = now + self.window
         self.pending.append(msg)
         # The attitude at transmission and at the end of the window are needed.
+        self.transforms.update()
         while self.pending:
             header = self.pending[0].header
             stamp = Time.from_msg(header.stamp)
-            start = self.lookup(header.frame_id, stamp)
-            end = self.lookup(header.frame_id, stamp + Duration(seconds=self.window))
+            world, frame = self.g('world_frame'), header.frame_id
+            start = self.transforms.lookup(world, frame, stamp)
+            end = self.transforms.lookup(world, frame, stamp + Duration(seconds=self.window))
             if start is None or end is None:
                 if now - seconds(header.stamp) < self.g('tf_wait_sec'):
                     return

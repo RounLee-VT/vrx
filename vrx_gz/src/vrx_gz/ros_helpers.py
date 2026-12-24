@@ -7,6 +7,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.impl.implementation_singleton import rclpy_implementation
 from rclpy.time import Time
+import tf2_ros
 
 from sensor_msgs.msg import PointCloud2, PointField
 
@@ -47,6 +48,42 @@ def make_cloud(header, records):
     cloud.is_dense = True
     cloud.data = records.tobytes()
     return cloud
+
+
+class TransformReader:
+    """Buffer of /tf and /tf_static that is filled when update() is called.
+
+    With a usual listener the node wakes up for each of the 320 messages per
+    second on /tf, and while another callback is slow it falls behind: rclpy
+    takes one message per round from every subscription.
+    """
+
+    def __init__(self):
+        self.buffer = tf2_ros.Buffer()
+        # None: the listener gets a node of its own. No executor spins that node.
+        # 1000 messages, 3 s, may wait for update().
+        self.listener = tf2_ros.TransformListener(self.buffer, None, qos=1000)
+
+    def update(self):
+        """Handle all messages that have arrived since the last call."""
+        for subscription in (self.listener.tf_static_sub, self.listener.tf_sub):
+            with subscription.handle:
+                while True:
+                    taken = subscription.handle.take_message(
+                        subscription.msg_type, subscription.raw)
+                    if taken is None:          # no message is waiting
+                        break
+                    message, _info = taken
+                    subscription.callback(message)
+
+    def lookup(self, target, frame, stamp):
+        """(R, t) target <- frame, or None. Does not wait."""
+        try:
+            tf = self.buffer.lookup_transform(target, frame, stamp)
+        except tf2_ros.TransformException:
+            return None
+        t = tf.transform.translation
+        return quat_to_matrix(tf.transform.rotation), np.array([t.x, t.y, t.z])
 
 
 def run_node(node_class):

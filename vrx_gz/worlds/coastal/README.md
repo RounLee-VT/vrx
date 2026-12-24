@@ -93,10 +93,10 @@ all sensor errors. These depend on the seed and the simulation time only, so two
 runs with the same arguments give the same data, except for the noise of the
 camera, which comes from Gazebo, and the counters in the sonar packets, which
 begin with the first ping. Sometimes a thrust command reaches Gazebo one step of
-4 ms later; from then on the tracks differ by less than 0.1 mm. With a controller
-or SLAM of your own in the loop they differ more, because the messages arrive at
-slightly different times. Without `conditions:=` only the waves of the world file
-and the usual sensor errors act.
+4 ms later; from then on the tracks differ, by up to 0.3 mm in surveys of three
+minutes. With a controller or SLAM of your own in the loop they differ more,
+because the messages arrive at slightly different times. Without `conditions:=`
+only the waves of the world file and the usual sensor errors act.
 
 | Set | Waves (Hs, Tp) | Wind | Current |
 |---|---|---|---|
@@ -198,7 +198,8 @@ For another LiDAR change `components/lidar.xacro` and the parameters of `lidar_s
   RELIABLE QoS, and it and the bridge use Fast DDS with 16 MB of shared memory
   ([`fastdds_large_messages.xml`](../../config/fastdds_large_messages.xml), unless
   `FASTRTPS_DEFAULT_PROFILES_FILE` is set): with the default of 0.5 MB up to 1.4 %
-  were lost. The node logs missed snapshots every 5 s; they make a sweep longer,
+  were lost. Up to 50 snapshots, 1 s, wait in the queue of the node while the
+  computer is busy. It logs missed snapshots every 5 s; they make a sweep longer,
   `time` stays correct.
 * **Through-water returns:** VRX GPU LiDARs ignore the wave visual (visibility
   mask 7), so raw beams pass through the water and return the seabed; in the
@@ -353,7 +354,8 @@ an interrupted batch: runs that did not finish are repeated, and their old
 recordings are kept under another name. One survey needs about 5 CPU cores and
 1 GB of graphics memory. With 28 cores one or two at once run in real time, three
 at 0.8 times real time; the data do not depend on it as long as `lidar_sim` reports
-no missed snapshots.
+no missed snapshots (none in three surveys of 150 s at once below the cliffs, where
+it has most to do).
 
 ## RViz
 

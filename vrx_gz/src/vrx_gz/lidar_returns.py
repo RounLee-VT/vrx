@@ -18,32 +18,38 @@ config/coastal_materials.yaml).
 import numpy as np
 
 
-def grid_normals(P, valid, rel_tol=0.1, abs_tol=0.5):
-    """Surface normals (sensor frame) on an organised (rows, cols, 3) grid.
+def grid_normals(P, valid, wanted, rel_tol=0.1, abs_tol=0.5):
+    """Surface normals (sensor frame) of some points of an organised (rows, cols, 3) grid.
+
+    valid, wanted: (rows, cols) masks of the cells with a point and of those that
+    need a normal, a small part of them where most beams go through the water.
 
     Uses central differences, falling back to one-sided ones; a neighbour is
     rejected when its range differs by more than max(abs_tol, rel_tol * r)
     (depth discontinuity). To give every column of interest both neighbours,
-    pass one extra column on each side. Returns (normals, ok)."""
-    R = np.linalg.norm(P, axis=-1)
+    pass one extra column on each side. Returns (normals, ok) of P[wanted]."""
+    row, col = np.nonzero(wanted)
+    points = P[row, col]
+    R = np.linalg.norm(points, axis=-1)
     tol = np.maximum(abs_tol, rel_tol * R)
 
-    def tangent(axis):
-        def shift(a, k):
-            out = np.roll(a, -k, axis=axis)
-            idx = [slice(None)] * a.ndim
-            idx[axis] = slice(-k, None) if k > 0 else slice(None, -k)
-            out[tuple(idx)] = np.nan if a.dtype.kind == 'f' else False
-            return out
-        Pf, Pb = shift(P, 1), shift(P, -1)
-        okf = valid & shift(valid, 1) & (np.abs(shift(R, 1) - R) <= tol)
-        okb = valid & shift(valid, -1) & (np.abs(shift(R, -1) - R) <= tol)
-        t = np.where((okf & okb)[..., None], Pf - Pb,
-                     np.where(okf[..., None], Pf - P, np.where(okb[..., None], P - Pb, 0.0)))
-        return np.nan_to_num(t), okf | okb
+    def neighbour(rows, cols):
+        r, c = row + rows, col + cols
+        inside = (r >= 0) & (r < P.shape[0]) & (c >= 0) & (c < P.shape[1])
+        r, c = np.where(inside, r, row), np.where(inside, c, col)
+        other = P[r, c]
+        near = np.abs(np.linalg.norm(other, axis=-1) - R) <= tol
+        return other, inside & valid[r, c] & near
 
-    th, okh = tangent(1)
-    tv, okv = tangent(0)
+    def tangent(rows, cols):
+        (Pf, okf), (Pb, okb) = neighbour(rows, cols), neighbour(-rows, -cols)
+        t = np.where((okf & okb)[:, None], Pf - Pb,
+                     np.where(okf[:, None], Pf - points,
+                              np.where(okb[:, None], points - Pb, 0.0)))
+        return t, okf | okb
+
+    th, okh = tangent(0, 1)
+    tv, okv = tangent(1, 0)
     n = np.cross(th, tv)
     nn = np.linalg.norm(n, axis=-1)
     ok = okh & okv & (nn > 1e-9)
