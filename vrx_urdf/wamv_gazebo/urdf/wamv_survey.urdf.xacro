@@ -42,7 +42,7 @@
   <xacro:arg name="sonar_rate" default="20"/>               <!-- pings/s, at most 1 / window -->
   <xacro:arg name="sonar_max_range" default="100"/>
   <xacro:arg name="sonar_tilt_deg" default="0"/>            <!-- 0 = nadir, + to starboard -->
-  <xacro:arg name="gt_odom_rate" default="50"/>
+  <xacro:arg name="truth_rate" default="50"/>               <!-- ground truth topics [Hz] -->
 
   <xacro:property name="thruster_namespace" value="thrusters/" scope="global"/>
   <xacro:property name="camera_namespace" value="cameras/" scope="global"/>
@@ -58,7 +58,8 @@
   <xacro:include filename="$(find wamv_gazebo)/urdf/dynamics/survey_dynamics.xacro"/>
   <xacro:survey_dynamics vessel="${vessel}"
     water_level="$(arg water_level)" water_density="$(arg water_density)"
-    current="$(arg current)" current_std="$(arg current_std)" current_seed="$(arg current_seed)"/>
+    current="$(arg current)" current_std="$(arg current_std)" current_seed="$(arg current_seed)"
+    truth_rate="$(arg truth_rate)"/>
 
   <gazebo>
     <plugin filename="libgz-sim-pose-publisher-system.so"
@@ -75,14 +76,6 @@
     </plugin>
     <plugin filename="gz-sim-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher">
-    </plugin>
-    <!-- Ground-truth 6-DoF odometry: gz topic /model/wamv/odometry -->
-    <plugin filename="gz-sim-odometry-publisher-system"
-            name="gz::sim::systems::OdometryPublisher">
-      <dimensions>3</dimensions>
-      <odom_publish_frequency>$(arg gt_odom_rate)</odom_publish_frequency>
-      <odom_frame>world</odom_frame>
-      <robot_base_frame>$(arg namespace)/base_link</robot_base_frame>
     </plugin>
   </gazebo>
 

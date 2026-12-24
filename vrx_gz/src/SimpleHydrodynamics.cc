@@ -15,7 +15,9 @@
  *
  */
 
+#include <gz/msgs/odometry.pb.h>
 #include <gz/msgs/pose.pb.h>
+#include <gz/msgs/pose_v.pb.h>
 #include <gz/msgs/twist.pb.h>
 
 #include <chrono>
@@ -64,6 +66,10 @@ class vrx::SimpleHydrodynamicsPrivate
   /// \param[in] _sdf Pointer to the SDF.
   public: void ConfigureWater(const std::shared_ptr<const sdf::Element> &_sdf);
 
+  /// \brief Set up the ground truth topics.
+  /// \param[in] _sdf Pointer to the SDF.
+  public: void ConfigureTruth(const std::shared_ptr<const sdf::Element> &_sdf);
+
   /// \brief Callback for receiving wave field updates.
   /// \param[in] _msg The message containing all the wave field parameters.
   public: void OnWavefield(const msgs::Param &_msg);
@@ -73,16 +79,24 @@ class vrx::SimpleHydrodynamicsPrivate
   /// \param[in] _time Simulation time [s].
   public: WaterMotion WavesAtHull(const math::Pose3d &_pose, double _time);
 
-  /// \brief Advance the current by one step.
-  /// \param[in] _dt Time step [s].
-  /// \return Velocity of the current in the world frame [m/s].
-  public: math::Vector3d UpdateCurrent(double _dt);
+  /// \brief Velocity of the current, which depends on the seed and the time
+  /// but not on the time when the vessel was spawned.
+  /// \param[in] _info Simulation time and time step.
+  /// \return Velocity in the world frame [m/s].
+  public: math::Vector3d UpdateCurrent(const sim::UpdateInfo &_info);
 
-  /// \brief Publish the water motion.
-  public: void PublishWater(const sim::UpdateInfo &_info,
-                            const math::Pose3d &_pose,
-                            const WaterMotion &_waves,
-                            const math::Vector3d &_current);
+  /// \brief Publish the motion of the vessel and of the water.
+  /// \param[in] _time Simulation time of this state.
+  /// \param[in] _pose World pose of the link.
+  /// \param[in] _linear World velocity of the link origin [m/s].
+  /// \param[in] _angular World angular velocity of the link [rad/s].
+  /// \param[in] _waves Motion of the water by the waves.
+  /// \param[in] _current Velocity of the current [m/s].
+  public: void PublishTruth(
+    const std::chrono::steady_clock::duration &_time,
+    const math::Pose3d &_pose, const math::Vector3d &_linear,
+    const math::Vector3d &_angular, const WaterMotion &_waves,
+    const math::Vector3d &_current);
 
   /// \brief The link entity.
   public: sim::Link link;
@@ -176,8 +190,11 @@ class vrx::SimpleHydrodynamicsPrivate
   /// \brief Random generator of the variation.
   public: std::mt19937 generator;
 
-  /// \brief Publishing period of the water motion.
-  public: std::chrono::steady_clock::duration waterPeriod{0};
+  /// \brief Simulation time of the variation.
+  public: std::chrono::steady_clock::duration currentTime{0};
+
+  /// \brief Publishing period of the ground truth.
+  public: std::chrono::steady_clock::duration truthPeriod{0};
 
   /// \brief Transport node.
   public: transport::Node node;
@@ -190,6 +207,15 @@ class vrx::SimpleHydrodynamicsPrivate
 
   /// \brief Publisher of the current.
   public: transport::Node::Publisher currentPub;
+
+  /// \brief Publisher of pose and velocity of the link.
+  public: transport::Node::Publisher odometryPub;
+
+  /// \brief Publisher of the pose of the link as a transform.
+  public: transport::Node::Publisher tfPub;
+
+  /// \brief Name of the link, its frame in these messages.
+  public: std::string linkName;
 };
 
 //////////////////////////////////////////////////
@@ -216,17 +242,11 @@ void SimpleHydrodynamicsPrivate::ConfigureWater(
   this->currentTimeConstant = _sdf->Get<double>(
     "current_time_constant", this->currentTimeConstant).first;
   this->generator.seed(_sdf->Get<unsigned int>("current_seed", 1u).first);
-
-  if (_sdf->HasElement("water_topic"))
+  if (this->currentStd > 0.0)
   {
-    const auto topic = _sdf->Get<std::string>("water_topic");
-    const std::chrono::duration<double> period(
-      1.0 / _sdf->Get<double>("water_rate", 50.0).first);
-    this->waterPeriod =
-      std::chrono::duration_cast<std::chrono::milliseconds>(period);
-    this->surfacePub = this->node.Advertise<msgs::Pose>(topic + "/surface");
-    this->velocityPub = this->node.Advertise<msgs::Twist>(topic + "/velocity");
-    this->currentPub = this->node.Advertise<msgs::Twist>(topic + "/current");
+    std::normal_distribution<double> noise(0.0, this->currentStd);
+    this->currentVariation.X() = noise(this->generator);
+    this->currentVariation.Y() = noise(this->generator);
   }
 
   if (_sdf->HasElement("wavefield"))
@@ -234,6 +254,37 @@ void SimpleHydrodynamicsPrivate::ConfigureWater(
     this->wavefield.Load(_sdf);
     this->node.Subscribe(this->wavefield.Topic(),
       &SimpleHydrodynamicsPrivate::OnWavefield, this);
+  }
+}
+
+//////////////////////////////////////////////////
+void SimpleHydrodynamicsPrivate::ConfigureTruth(
+  const std::shared_ptr<const sdf::Element> &_sdf)
+{
+  if (_sdf->HasElement("water_topic"))
+  {
+    const auto topic = _sdf->Get<std::string>("water_topic");
+    this->surfacePub = this->node.Advertise<msgs::Pose>(topic + "/surface");
+    this->velocityPub = this->node.Advertise<msgs::Twist>(topic + "/velocity");
+    this->currentPub = this->node.Advertise<msgs::Twist>(topic + "/current");
+  }
+  if (_sdf->HasElement("odometry_topic"))
+  {
+    this->odometryPub = this->node.Advertise<msgs::Odometry>(
+      _sdf->Get<std::string>("odometry_topic"));
+  }
+  if (_sdf->HasElement("tf_topic"))
+  {
+    this->tfPub = this->node.Advertise<msgs::Pose_V>(
+      _sdf->Get<std::string>("tf_topic"));
+  }
+  this->linkName = _sdf->Get<std::string>("link_name");
+  if (this->surfacePub || this->odometryPub || this->tfPub)
+  {
+    const std::chrono::duration<double> period(
+      1.0 / _sdf->Get<double>("truth_rate", 50.0).first);
+    this->truthPeriod =
+      std::chrono::duration_cast<std::chrono::milliseconds>(period);
   }
 }
 
@@ -285,31 +336,62 @@ WaterMotion SimpleHydrodynamicsPrivate::WavesAtHull(const math::Pose3d &_pose,
 }
 
 //////////////////////////////////////////////////
-math::Vector3d SimpleHydrodynamicsPrivate::UpdateCurrent(double _dt)
+math::Vector3d SimpleHydrodynamicsPrivate::UpdateCurrent(
+  const sim::UpdateInfo &_info)
 {
-  if (this->currentStd > 0.0)
+  if (this->currentStd > 0.0 && _info.dt.count() > 0)
   {
-    const double decay = std::exp(-_dt / this->currentTimeConstant);
+    const double dt = std::chrono::duration<double>(_info.dt).count();
+    const double decay = std::exp(-dt / this->currentTimeConstant);
     std::normal_distribution<double> noise(
       0.0, this->currentStd * std::sqrt(1.0 - decay * decay));
-    this->currentVariation.X() =
-      decay * this->currentVariation.X() + noise(this->generator);
-    this->currentVariation.Y() =
-      decay * this->currentVariation.Y() + noise(this->generator);
+    for (; this->currentTime < _info.simTime; this->currentTime += _info.dt)
+    {
+      this->currentVariation.X() =
+        decay * this->currentVariation.X() + noise(this->generator);
+      this->currentVariation.Y() =
+        decay * this->currentVariation.Y() + noise(this->generator);
+    }
   }
   return this->currentMean + this->currentVariation;
 }
 
 //////////////////////////////////////////////////
-void SimpleHydrodynamicsPrivate::PublishWater(const sim::UpdateInfo &_info,
-  const math::Pose3d &_pose, const WaterMotion &_waves,
-  const math::Vector3d &_current)
+void SimpleHydrodynamicsPrivate::PublishTruth(
+  const std::chrono::steady_clock::duration &_time, const math::Pose3d &_pose,
+  const math::Vector3d &_linear, const math::Vector3d &_angular,
+  const WaterMotion &_waves, const math::Vector3d &_current)
 {
   msgs::Header header;
-  *header.mutable_stamp() = msgs::Convert(_info.simTime);
+  *header.mutable_stamp() = msgs::Convert(_time);
   auto *frame = header.add_data();
   frame->set_key("frame_id");
   frame->add_value("world");
+
+  msgs::Header linkHeader(header);
+  auto *child = linkHeader.add_data();
+  child->set_key("child_frame_id");
+  child->add_value(this->linkName);
+  if (this->tfPub)
+  {
+    msgs::Pose_V transforms;
+    msgs::Set(transforms.add_pose(), _pose);
+    *transforms.mutable_pose(0)->mutable_header() = linkHeader;
+    this->tfPub.Publish(transforms);
+  }
+  if (this->odometryPub)
+  {
+    msgs::Odometry odometry;
+    *odometry.mutable_header() = linkHeader;
+    msgs::Set(odometry.mutable_pose(), _pose);
+    msgs::Set(odometry.mutable_twist()->mutable_linear(),
+      _pose.Rot().RotateVectorReverse(_linear));
+    msgs::Set(odometry.mutable_twist()->mutable_angular(),
+      _pose.Rot().RotateVectorReverse(_angular));
+    this->odometryPub.Publish(odometry);
+  }
+  if (!this->surfacePub)
+    return;
 
   // Rotation from the vertical to the surface normal.
   math::Quaterniond tilt;
@@ -396,6 +478,7 @@ void SimpleHydrodynamics::Configure(const Entity &_entity,
   this->dataPtr->Ma(5, 5) = this->dataPtr->paramNdotR;
 
   this->dataPtr->ConfigureWater(_sdf);
+  this->dataPtr->ConfigureTruth(_sdf);
 
   gzdbg << "SimpleHydrodynamics plugin successfully configured with the "
         << "following parameters:"                        << std::endl;
@@ -474,14 +557,16 @@ void SimpleHydrodynamics::PreUpdate(
   const auto linkPose = this->dataPtr->link.WorldPose(_ecm);
   if (!comPose || !linkPose)
     return;
+  // The state is still that at the end of the previous step.
+  const auto time = _info.simTime - _info.dt;
   const WaterMotion waves = this->dataPtr->WavesAtHull(*linkPose,
-    std::chrono::duration<double>(_info.simTime).count());
-  const math::Vector3d current = this->dataPtr->UpdateCurrent(
-    std::chrono::duration<double>(_info.dt).count());
-  if (this->dataPtr->waterPeriod.count() > 0 &&
-      _info.simTime.count() % this->dataPtr->waterPeriod.count() == 0)
+    std::chrono::duration<double>(time).count());
+  const math::Vector3d current = this->dataPtr->UpdateCurrent(_info);
+  if (this->dataPtr->truthPeriod.count() > 0 &&
+      time.count() % this->dataPtr->truthPeriod.count() == 0)
   {
-    this->dataPtr->PublishWater(_info, *linkPose, waves, current);
+    this->dataPtr->PublishTruth(time, *linkPose, *worldLinearVel,
+      *worldAngularVel, waves, current);
   }
 
   // Velocity relative to the water, from world to local frame.

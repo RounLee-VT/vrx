@@ -83,12 +83,22 @@ namespace vrx
   ///  * <current_time_constant> - Correlation time of the variation [s].
   ///     Default: 60.
   ///  * <current_seed> - Seed of the variation. Default: 1.
+  ///
+  /// ### Ground truth
+  /// All topics have equal stamps, at multiples of the period.
+  ///
   ///  * <water_topic> - If set, the water motion used for the drag is
   ///     published on three topics, in the world frame: <water_topic>/surface
   ///     (Pose: position and tilt of the surface at the hull),
   ///     <water_topic>/velocity (Twist: waves plus current) and
   ///     <water_topic>/current (Twist).
-  ///  * <water_rate> - Rate of these topics in simulation time [Hz].
+  ///  * <odometry_topic> - If set, pose and velocity of the link are published
+  ///     on this topic (Odometry, the velocity in the frame of the link). Unlike
+  ///     that of gz::sim::systems::OdometryPublisher, the velocity is not
+  ///     averaged over 10 steps, which delays it against the pose.
+  ///  * <tf_topic> - If set, the pose of the link is also published on this
+  ///     topic as a transform from the world (Pose_V).
+  ///  * <truth_rate> - Rate of these topics in simulation time [Hz].
   ///     Default: 50.
   ///
   /// # Example

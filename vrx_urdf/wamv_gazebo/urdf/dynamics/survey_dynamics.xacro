@@ -5,7 +5,8 @@
     * buoyancy on strips along the hull, so that waves shorter than the hull
       average out, and up to a fully submerged hull
     * the horizontal pressure force of the waves (surge, sway, yaw)
-    * drag relative to the moving water, which is published as ground truth
+    * drag relative to the moving water
+    * ground truth of the motion of the vessel and of the water
 -->
 <robot xmlns:xacro="http://ros.org/wiki/xacro">
   <!-- Points along a demihull, one in the middle of each strip -->
@@ -40,7 +41,8 @@
     </plugin>
   </xacro:macro>
 
-  <xacro:macro name="survey_dynamics" params="vessel water_level water_density current current_std current_seed">
+  <xacro:macro name="survey_dynamics"
+               params="vessel water_level water_density current current_std current_seed truth_rate">
     <gazebo>
       <xacro:demihull_buoyancy hull="${vessel['hull']}" side="1"
         water_level="${water_level}" water_density="${water_density}"/>
@@ -82,7 +84,11 @@
         <current>${current}</current>
         <current_std>${current_std}</current_std>
         <current_seed>${current_seed}</current_seed>
+        <!-- Ground truth -->
         <water_topic>/vrx/water</water_topic>
+        <odometry_topic>/model/${namespace}/odometry</odometry_topic>
+        <tf_topic>/model/${namespace}/pose</tf_topic>
+        <truth_rate>${truth_rate}</truth_rate>
       </plugin>
     </gazebo>
   </xacro:macro>
