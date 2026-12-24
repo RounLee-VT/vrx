@@ -1,10 +1,13 @@
 # Survey vessel: size of a Blue Robotics BlueBoat with LiDAR, camera and sonar.
-# Positions are in base_link: x forward, y port, z up, z = 0 at the keel.
+# Positions are in base_link: x forward, y port, z up, z = 0 at the bottom of the
+# box that replaces the hull. The real keel is lower because the hull is narrow
+# at the bottom.
 #
 # Sources
 #   [1] bluerobotics.com/store/boat/blueboat/blueboat: 1.20 x 0.93 m, 14.5 kg
 #       without batteries, 2 x M200, 8.2 kgf static thrust, propeller 112 mm,
-#       about 30 W at 1 m/s, 532 Wh with two batteries
+#       about 30 W at 1 m/s, 532 Wh and 2.4 kg with two batteries, then 160 mm
+#       freeboard
 #   [2] arXiv 2610.12202, Table V "Real-World": drag in surge, sway and yaw and
 #       yaw inertia, identified on the water; wind model of eq. (6)
 #   [3] arXiv 2611.21789: 26.4 kg with sensors; roll stiffness 220 N m/rad from
@@ -22,12 +25,12 @@ body:
 
 hull:                 # buoyancy of two identical demihulls
   length: 1.05        # waterline [2]
-  width: 0.094        # box-shaped cross-section; the width follows from the roll stiffness [3]
-  height: 0.20        # [1], packaged size
+  width: 0.088        # box-shaped cross-section; the width follows from the roll stiffness [3]
+  height: 0.25        # draft plus 0.11 m: the freeboard of [1] less 9.5 kg more on this waterplane
   x: 0.0
   y: 0.365            # half the distance: overall width less one beam (assumed)
   strips: 10          # buoyancy points per demihull
-  draft: 0.13         # at rest, measured in simulation; the spawn height uses it [m]
+  draft: 0.14         # at rest, measured in simulation; the spawn height uses it [m]
 
 wind: [0.0634, 0.0200, 0.0314]    # [2]; force x, y [N s^2/m^2], yaw moment [N s^2/m]
 
@@ -52,6 +55,10 @@ thrusters:            # fixed, one per hull [1]
   coefficient: 0.0089 # thrust / (density * diameter^4 * (rad/s)^2) (assumed)
   max_thrust: 40.0    # [N] each [1]; the loss of thrust with speed is not modelled
 
+control:              # path_follower
+  lookahead: 5.0      # time to the point aimed at on the line [s]
+  yaw_rate: 0.5       # largest one in turns [rad/s]
+
 sensors:              # positions [m] (assumed)
   lidar: [0.1, 0.0, 0.75]
   camera: [0.35, 0.0, 0.45]
@@ -70,3 +77,4 @@ power:
   coefficient: 0.7    # [W/N^1.5]
   hotel: 43.0         # all but the thrusters [W]
   battery: 532.0      # [Wh] [1]
+  voltage: 14.8       # nominal [V] [1]

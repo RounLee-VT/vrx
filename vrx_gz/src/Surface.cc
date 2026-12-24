@@ -211,7 +211,7 @@ void Surface::Configure(const sim::Entity &_entity,
   gzdbg << "Surface plugin successfully configured with the following "
          << "parameters:" << std::endl;
   gzdbg << "  <link_name>: " << linkName << std::endl;
-  gzdbg << "  <vehicle_length>: " << this->dataPtr->hullLength << std::endl;
+  gzdbg << "  <hull_length>: " << this->dataPtr->hullLength << std::endl;
   gzdbg << "  <hull_radius>: " << this->dataPtr->hullRadius << std::endl;
   gzdbg << "  <hull_width>: " << this->dataPtr->hullWidth << std::endl;
   gzdbg << "  <max_submergence>: " << this->dataPtr->maxSubmergence
@@ -302,9 +302,13 @@ void Surface::PreUpdate(const sim::UpdateInfo &_info,
       force.Y() = -kBuoyForce * kSurface.slope.Y();
     }
 
-    // Apply force at the point.
+    // Apply force at the point, for a box-shaped hull at the center of the
+    // submerged part above it.
     // Position is in the link frame and force is in world frame.
-    this->dataPtr->link.AddWorldForce(_ecm, force, bpnt - kCenterOfMass);
+    math::Vector3d position = bpnt - kCenterOfMass;
+    if (this->dataPtr->hullWidth > 0.0)
+      position.Z() += 0.5 * deltaZ;
+    this->dataPtr->link.AddWorldForce(_ecm, force, position);
 
     // Debug output:
     // gzdbg << bpnt.X() << "," << bpnt.Y() << "," << bpnt.Z() << std::endl;

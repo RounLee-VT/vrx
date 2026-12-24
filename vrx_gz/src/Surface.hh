@@ -43,12 +43,14 @@ namespace vrx
   ///
   /// ## Optional system parameters
   ///
-  /// * `<vehicle_length>` is the length of the vessel [m].
+  /// * `<hull_length>` is the length of the vessel [m].
   /// * `<hull_radius>` is the radius of the vessel's hull [m].
   /// * `<fluid_level>` is the depth at which the fluid should be in the vehicle
   /// * `<fluid_density>` is the density of the fluid. Default value is 1000.
   /// * `<hull_width>` is the width of a hull with a box-shaped cross-section
-  ///                  [m]. If present, it replaces `<hull_radius>`.
+  ///                  [m]. If present, it replaces `<hull_radius>`, and the
+  ///                  force acts at the center of the submerged part instead
+  ///                  of at the point.
   /// * `<max_submergence>` is the depth of a point below the water surface at
   ///                       which its buoyancy stops growing [m]. Default value
   ///                       is the hull radius, i.e. a half submerged hull.
@@ -68,8 +70,7 @@ namespace vrx
   ///   filename="gz-sim-surface-system"
   ///   name="gz::sim::systems::Surface">
   ///   <link_name>base_link</link_name>
-  ///   <vehicle_length>4.9</vehicle_length>
-  ///   <vehicle_width>2.4</vehicle_width>
+  ///   <hull_length>4.9</hull_length>
   ///   <hull_radius>0.213</hull_radius>
   ///   <fluid_level>0</fluid_level>
 
