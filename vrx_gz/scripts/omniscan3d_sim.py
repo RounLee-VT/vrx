@@ -216,7 +216,7 @@ class Omniscan3DSim(Node):
         signal, found = self.sonar.ping(
             points, strength.reshape(rows, columns), up, max(surface, 0.0),
             acoustics.fit_seafloor(points, hit.reshape(rows, columns), up),
-            (g('seed') << 32) + self.ping,
+            (g('seed') << 32) + round(1000 * seconds(msg.header.stamp)),
             rotation_end.T @ rotation, rotation_end.T @ (position - position_end))
         self.publish(msg.header, up, signal, found, material)
         self.ping = (self.ping + 1) & 0xFFFFFFFF

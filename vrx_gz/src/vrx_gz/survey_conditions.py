@@ -1,4 +1,4 @@
-"""Conditions of a survey: waves, water level, current, wind and GNSS quality.
+"""Conditions of a survey: waves, water level, current, wind, GNSS and IMU quality.
 
 The format is described in config/survey_conditions.yaml. The launch file loads
 a set of conditions and applies it to the world file, the vessel and the sensor
@@ -68,10 +68,11 @@ def load(name, overrides='', config=None):
         raise ValueError(f"no survey conditions '{name}': use one of "
                          f"{list(table['sets'])} or the path of a file")
     conditions = merge(merge(table['defaults'], chosen), parse_overrides(overrides))
-    if conditions['gnss'] not in table['gnss']:
-        raise ValueError(f"no GNSS entry '{conditions['gnss']}', use one of {list(table['gnss'])}")
-    conditions['gnss'] = {key: as_float(value)
-                          for key, value in table['gnss'][conditions['gnss']].items()}
+    for sensor in ('gnss', 'imu'):
+        name, entries = conditions[sensor], table[sensor]
+        if name not in entries:
+            raise ValueError(f"no entry '{name}' for {sensor}, use one of {list(entries)}")
+        conditions[sensor] = {key: as_float(value) for key, value in entries[name].items()}
     return conditions
 
 

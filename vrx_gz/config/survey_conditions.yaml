@@ -36,10 +36,12 @@ defaults:
     gust_std: 0.0               # [m/s]
     gust_time: 5.0              # time constant of the gusts [s]
   gnss: rtk                     # one of the entries of gnss below
+  imu: ins                      # one of the entries of imu below
   time_offset:                  # error of the time stamps [s]
     lidar: 0.0
     sonar: 0.0
     gnss: 0.0
+    imu: 0.0
 
 # Waves of a given wind: Hs and Tp of light, moderate and rough are those of
 # winds of 3.8, 5.2 and 8.7 m/s over a fetch of 17, 32 and 37 km (fetch-limited
@@ -87,3 +89,16 @@ gnss:
     solution: differential
   single:
     solution: single
+
+# Errors of the orientation given by the IMU (1 sigma), slowly varying. Those of
+# ins and ahrs are the data of the SBG Ellipse series (marine applications with
+# RTK, heading from two antennas at least 2 m apart or from the magnetometer;
+# AHRS in typical dynamics,
+# https://support.sbg-systems.com/sc/el/latest/ellipse-documentation/performance-specifications).
+# Noise and bias of angular velocity and acceleration are always those of the
+# IMU of VRX, see vrx_gz/imu_errors.py.
+imu:
+  exact: {tilt_deg: 0.0, heading_deg: 0.0}
+  ins_dual_antenna: {tilt_deg: 0.05, heading_deg: 0.2}
+  ins: {tilt_deg: 0.05, heading_deg: 0.8}
+  ahrs: {tilt_deg: 0.4, heading_deg: 1.0}

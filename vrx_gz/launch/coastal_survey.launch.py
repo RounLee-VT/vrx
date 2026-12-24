@@ -10,7 +10,7 @@
   ros2 launch vrx_gz coastal_survey.launch.py transects:=auto pose:=gnss \\
       record:=/data/run1 exit_when_done:=true headless:=true rviz:=false
 
-Waves, tide, current, wind, GNSS quality and time stamp errors come from
+Waves, tide, current, wind, GNSS and IMU quality and time stamp errors come from
 config/survey_conditions.yaml. The world file with these conditions, the robot
 description and a summary (survey.yaml) are kept in the log folder of the launch.
 
@@ -33,12 +33,14 @@ Besides the standard VRX bridges this starts:
     (TwistStamped)
   * gnss_sim: /wamv/sensors/gps/gps/fix with receiver errors; the exact
     position is /wamv/ground_truth/gps/fix
+  * imu_sim: /wamv/sensors/imu/imu/data with noise, bias and errors of the
+    orientation; /wamv/ground_truth/imu has none
   * lidar_sim: /wamv/sensors/lidars/lidar_wamv_sensor/points_filtered
     (same time-sliced scan as a near-IR LiDAR would report it: no below-water
     or own-hull returns, material-dependent intensity, detection limit)
   * omniscan3d_sim: /wamv/sensors/sonars/omniscan3d/points (x y z angle tof pwr
-    pt_type material) and .../os3d_point_set (Cerulean Ping Protocol packets,
-    id 3104); pwr uses material-dependent backscatter
+    pt_type material path), .../os3d_point_set and .../end_ping_info (Cerulean
+    Ping Protocol packets, ids 3104 and 3010), from echoes at signal level
   * battery_sim: /wamv/battery (sensor_msgs/BatteryState), energy used by the
     thrusters and the hotel load of the vessel
   * path_follower (with transects:=...): thrust commands, /wamv/survey/...
@@ -148,11 +150,12 @@ def launch(context, *args, **kwargs):
             'current_std': current['std'],
             'current_seed': seed,
             'sonar_tilt_deg': cfg('sonar_tilt')}
-    # lidar_sim and gnss_sim publish realistic data under the original names.
+    # lidar_sim, gnss_sim and imu_sim publish realistic data under the original names.
     robot.topic_overrides = {
         'sensors/lidars/lidar_wamv_sensor/points':
             'sensors/lidars/lidar_wamv_sensor/points_instantaneous',
-        'sensors/gps/gps/fix': 'ground_truth/gps/fix'}
+        'sensors/gps/gps/fix': 'ground_truth/gps/fix',
+        'sensors/imu/imu/data': 'ground_truth/imu'}
 
     actions = [LogInfo(msg=f"Survey conditions: {os.path.join(log_dir, 'survey.yaml')}")]
     if 'GZ_IP' not in os.environ:
@@ -200,6 +203,12 @@ def launch(context, *args, **kwargs):
             name='gnss_sim', output='screen',
             parameters=[{'use_sim_time': True, 'seed': seed,
                          'time_offset': conditions['time_offset']['gnss'], **gnss}]))
+        actions.append(Node(
+            package='vrx_gz', executable='imu_sim.py',
+            name='imu_sim', output='screen',
+            parameters=[{'use_sim_time': True, 'seed': seed,
+                         'time_offset': conditions['time_offset']['imu'],
+                         **conditions['imu']}]))
         actions.append(Node(
             package='vrx_gz', executable='omniscan3d_sim.py',
             name='omniscan3d_sim', output='screen',

@@ -39,13 +39,9 @@ class GnssSim(Node):
         for mode in (g('solution'), g('fallback')):
             if mode not in MODES:
                 raise ValueError(f'unknown GNSS solution {mode}, use one of {list(MODES)}')
-        rng = np.random.default_rng(g('seed'))
-        self.errors = GnssErrors(rng, ModeSchedule(
-            rng, g('solution'), g('fallback'), g('interruption_fraction'),
-            g('interruption_duration'), json.loads(g('outages'))))
         self.period = 1.0 / g('rate_hz')
-        self.next_time = None
         self.mode = None
+        self.restart()
         self.fix_pub = self.create_publisher(NavSatFix, g('output_topic'), 10)
         self.mode_pub = self.create_publisher(String, g('output_topic') + '_mode', 10)
         self.create_subscription(NavSatFix, g('input_topic'), self.cb, 10)
@@ -53,17 +49,29 @@ class GnssSim(Node):
             f"{g('solution')}, corrections interrupted {100 * g('interruption_fraction'):.0f} % "
             f"of the time, outages {g('outages')}, seed {g('seed')}")
 
+    def restart(self):
+        """Start with the first random numbers of the seed."""
+        g = self.g
+        rng = np.random.default_rng(g('seed'))
+        self.errors = GnssErrors(rng, ModeSchedule(
+            rng, g('solution'), g('fallback'), g('interruption_fraction'),
+            g('interruption_duration'), json.loads(g('outages'))))
+        self.count = -1                         # solutions since the time zero
+
     def cb(self, msg):
-        t = seconds(msg.header.stamp)
-        # Half a millisecond of slack for the rounding of the stamps
-        if self.next_time is not None and t < self.next_time - 5e-4:
+        # The slack is for the rounding of the stamps.
+        count = int(seconds(msg.header.stamp) / self.period + 1e-3)
+        if count < self.count:
+            self.restart()                      # simulation was reset
+        if count == self.count:
             return
-        self.next_time = t + self.period if self.next_time is None else \
-            max(self.next_time + self.period, t)
-        mode, error, sigma = self.errors.step(t)
+        # Also those without an input message, so that the errors depend on the time only
+        while self.count < count:
+            self.count += 1
+            mode, error, sigma = self.errors.step(self.count * self.period)
         if mode != self.mode:
             self.mode = mode
-            self.get_logger().info(f'{t:.1f} s: GNSS solution {mode}')
+            self.get_logger().info(f'{self.errors.t:.1f} s: GNSS solution {mode}')
 
         out = msg
         if mode == NO_FIX:

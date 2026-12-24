@@ -37,7 +37,7 @@ def test_overrides():
     assert conditions['waves']['period'] == 4
     assert conditions['waves']['significant_height'] == 0.5
     assert conditions['water_level'] == 0.3
-    assert conditions['time_offset'] == {'lidar': -0.01, 'sonar': 0.0, 'gnss': 0.0}
+    assert conditions['time_offset'] == {'lidar': -0.01, 'sonar': 0.0, 'gnss': 0.0, 'imu': 0.0}
 
 
 def test_whole_numbers():
@@ -45,11 +45,13 @@ def test_whole_numbers():
     conditions = load('moderate', 'water_level=1 time_offset.gnss=1 gnss=rtk_interrupted')
     assert isinstance(conditions['water_level'], float)
     assert isinstance(conditions['time_offset']['gnss'], float)
-    assert not any(isinstance(v, int) for v in conditions['gnss'].values())
+    for sensor in ('gnss', 'imu'):
+        assert not any(isinstance(v, int) for v in conditions[sensor].values())
 
 
 @pytest.mark.parametrize('name, overrides', [
     ('moderate', 'wave.period=4'), ('moderate', 'waves.hs=4'), ('moderate', 'gnss=good'),
+    ('moderate', 'imu=good'),
     ('moderate', 'waves=4'), ('moderate', 'water_level'), ('stormy', '')])
 def test_mistakes_are_refused(name, overrides):
     with pytest.raises(ValueError):

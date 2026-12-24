@@ -207,6 +207,7 @@ ament_python_install_package(
 install(PROGRAMS
   scripts/battery_sim.py
   scripts/gnss_sim.py
+  scripts/imu_sim.py
   scripts/lidar_sim.py
   scripts/omniscan3d_sim.py
   scripts/path_follower.py
@@ -224,6 +225,7 @@ if(BUILD_TESTING)
   foreach(TEST_NAME
       geodesy
       gnss_errors
+      imu_errors
       lidar_returns
       omniscan3d
       path_following

@@ -6,15 +6,17 @@ contribute one 72-degree sector each to an uncompensated 10-Hz sweep
 (vrx_gz/rolling_scan.py). Both output clouds share the sweep header and the
 per-point ``time`` field (seconds since header.stamp); neither is deskewed.
 
-  points           every ray return, including the seabed seen through the
-                   water: VRX LiDARs ignore the wave visual (visibility_mask 7).
-                   Geometry only, intensity is always 0.
+  points           every ray return with range noise, including the seabed seen
+                   through the water: VRX LiDARs ignore the wave visual
+                   (visibility_mask 7). Geometry only, intensity is always 0.
   points_filtered  what a near-IR LiDAR would report. Returns below the water
                    level and from the own hull are removed, intensity follows
                    from surface material and incidence angle, and returns below
                    the detection limit are dropped (vrx_gz/lidar_returns.py).
                    Extra fields: material (ground-truth label, see
                    config/coastal_materials.yaml) and signal_db.
+
+The noise depends on the seed and the time of the snapshot only.
 """
 
 from collections import deque
@@ -66,14 +68,13 @@ class LidarSim(Node):
         p('self_frame', 'wamv/wamv/base_link')
         p('self_box_min', [-2.7, -1.4, -0.6])
         p('self_box_max', [2.7, 1.4, 2.25])
+        p('range_noise', 0.01)                 # [m] (1 sigma)
         p('reflectivity_noise', 0.05)          # relative (1 sigma)
         p('detection_ref_range', 100.0)
         p('detection_min_reflectivity', 0.10)  # 0 keeps every return
         p('default_incidence_cos', 0.7)
-        p('seed', 0)                           # 0: random (logged)
+        p('seed', 1)
         self.g = lambda k: self.get_parameter(k).value  # noqa: E731
-        seed = self.g('seed') or int(np.random.default_rng().integers(1, 2**31))
-        self.rng = np.random.default_rng(seed)
         self.materials = MaterialMap(self.g('world'))
         if not self.materials.available:
             self.get_logger().warn(f"no material map for world '{self.g('world')}': "
@@ -92,7 +93,7 @@ class LidarSim(Node):
             PointCloud2, self.g('input_topic'), self.cb, SNAPSHOT_QOS)
         self.watchdog = self.create_timer(5.0, self.check_input)
         self.get_logger().info(f"waiting for native LiDAR on {self.g('input_topic')} "
-                               f"(noise seed {seed})")
+                               f"(noise seed {self.g('seed')})")
 
     def check_input(self):
         if self.input_count == 0:
@@ -147,6 +148,9 @@ class LidarSim(Node):
         P = np.stack([grid['x'], grid['y'], grid['z']], -1).astype(np.float64)
         P[~np.isfinite(P).all(axis=-1)] = 0.0
         valid = np.any(P != 0.0, axis=-1)
+        rng = np.random.default_rng([*b'lidar', self.g('seed'), round(1000 * stamp)])
+        ranges = np.linalg.norm(P[valid], axis=-1, keepdims=True)
+        P[valid] *= 1.0 + rng.normal(0.0, self.g('range_noise'), ranges.shape) / ranges
         normals, has_normal = grid_normals(P, valid)
         grid, P, valid, normals, has_normal = (
             a[:, 1:-1] for a in (grid, P, valid, normals, has_normal))
@@ -156,7 +160,8 @@ class LidarSim(Node):
         raw['intensity'], raw['ring'] = grid['intensity'][valid], grid['ring'][valid]
         filtered = None
         if pose is not None:
-            filtered = self.filter(grid, P, valid, normals, has_normal, pose, msg.header.frame_id)
+            filtered = self.filter(grid, P, valid, normals, has_normal, pose,
+                                   msg.header.frame_id, rng)
 
         complete = self.assembler.add(stamp, msg.header, raw, filtered)
         if complete is None:
@@ -171,7 +176,7 @@ class LidarSim(Node):
         else:
             self.filtered_pub.publish(make_cloud(header, filtered_sweep))
 
-    def filter(self, grid, P, valid, normals, has_normal, pose, frame):
+    def filter(self, grid, P, valid, normals, has_normal, pose, frame, rng):
         g = self.g
         rot, trans = pose
         keep = valid & ((P @ rot.T + trans)[..., 2] >= g('water_level') + g('margin'))
@@ -183,7 +188,7 @@ class LidarSim(Node):
                             (on_vessel <= g('self_box_max')), axis=-1)
 
         intensity, signal_db, material, detected = surface_returns(
-            P[keep], normals[keep], has_normal[keep], rot, trans, self.materials, self.rng,
+            P[keep], normals[keep], has_normal[keep], rot, trans, self.materials, rng,
             noise=g('reflectivity_noise'), ref_range=g('detection_ref_range'),
             min_reflectivity=g('detection_min_reflectivity'),
             default_cos=g('default_incidence_cos'))
