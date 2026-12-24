@@ -205,9 +205,12 @@ ament_python_install_package(
 )
 
 install(PROGRAMS
+  scripts/battery_sim.py
   scripts/gnss_sim.py
   scripts/lidar_sim.py
   scripts/omniscan3d_sim.py
+  scripts/path_follower.py
+  scripts/run_surveys.py
   DESTINATION lib/${PROJECT_NAME})
 
 #============================================================================
@@ -219,11 +222,14 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_pytest REQUIRED)
   foreach(TEST_NAME
+      geodesy
       gnss_errors
       lidar_returns
       omniscan3d
+      path_following
       rolling_scan
       sonar_acoustics
+      survey_lines
       survey_conditions
       vessels
       water)
@@ -231,6 +237,15 @@ if(BUILD_TESTING)
       APPEND_LIBRARY_DIRS $<TARGET_FILE_DIR:SonarAcoustics>)
   endforeach()
 endif()
+
+#============================================================================
+# Commit of the source at the time of the build, for the records of a survey
+set(VERSION_FILE ${CMAKE_CURRENT_BINARY_DIR}/version.txt)
+add_custom_target(source_version ALL
+  COMMAND sh -c "git describe --always --dirty --exclude '*' > '${VERSION_FILE}' || echo unknown > '${VERSION_FILE}'"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  VERBATIM)
+install(FILES ${VERSION_FILE} DESTINATION share/${PROJECT_NAME})
 
 #============================================================================
 # Resources

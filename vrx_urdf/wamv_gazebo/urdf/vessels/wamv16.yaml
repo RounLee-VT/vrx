@@ -1,5 +1,5 @@
 # Survey vessel: WAM-V 16 with the hull and drag parameters of VRX
-# (dynamics/wamv_gazebo_dynamics_plugin.xacro).
+# (dynamics/wamv_gazebo_dynamics_plugin.xacro), except for the drag ahead.
 # Positions are in base_link: x forward, y port, z up, z = 0 at the keel.
 
 body:
@@ -17,8 +17,8 @@ hull:                 # buoyancy of two identical demihulls
 wind: [0.5, 0.5, 0.33]    # force x, y [N s^2/m^2] and yaw moment [N s^2/m], see USVWind.hh
 
 drag:                 # linear [N s/m, N m s] and quadratic, relative to the water
-  xU: 100.0
-  xUU: 150.0
+  xU: 51.3            # measured on the water, arXiv 1702.04941, Fig. 5; VRX uses
+  xUU: 72.4           # twice as much (100 and 150)
   yV: 100.0
   yVV: 100.0
   zW: 500.0
@@ -29,6 +29,15 @@ drag:                 # linear [N s/m, N m s] and quadratic, relative to the wat
   mQQ: 900.0
   nR: 800.0
   nRR: 800.0
+
+thrusters:            # one per hull, as in thruster_layouts/wamv_aft_thrusters.xacro
+  left: [-2.373776, 1.027135, 0.318237]
+  right: [-2.373776, -1.027135, 0.318237]
+  max_thrust: 511.0   # [N] each, see power below. VRX itself allows 2354 N.
+
+control:              # path_follower
+  lookahead: 10.0     # time to the point aimed at on the line [s]
+  yaw_rate: 0.4       # largest one in turns [rad/s]
 
 sensors:              # positions [m]
   # 2.3 m mast: at 1.8 m the -15 deg beams of the LiDAR hit the deck CPU cases
@@ -48,3 +57,4 @@ power:
   coefficient: 0.173  # [W/N^1.5]
   hotel: 100.0        # all but the thrusters: computers and sensors [W]
   battery: 5000.0     # [Wh]
+  voltage: 24.0       # nominal [V]

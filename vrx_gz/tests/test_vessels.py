@@ -27,7 +27,8 @@ def displacement(hull, draft):
     """Mass of the water displaced by both demihulls [kg]."""
     if 'radius' in hull:
         r = hull['radius']
-        area = r * r * math.acos((r - draft) / r) - (r - draft) * math.sqrt(2 * r * draft - draft**2)
+        area = (r * r * math.acos((r - draft) / r)
+                - (r - draft) * math.sqrt(2 * r * draft - draft ** 2))
     else:
         area = hull['width'] * draft
     return 2 * DENSITY * hull['length'] * area
@@ -52,4 +53,9 @@ def test_links_and_thrusters(name):
                                                          'thrusters/right/thrust']
     joints = {j.get('name') for j in robot.iter('joint')}
     assert all(p.find('joint_name').text in joints for p in thrusters)
-    assert set(vessel['power']) == {'coefficient', 'hotel', 'battery'}
+    for p in thrusters:
+        assert float(p.find('max_thrust_cmd').text) >= vessel['thrusters']['max_thrust']
+    positions = [[float(v) for v in j.find('origin').get('xyz').split()]
+                 for j in robot.iter('joint') if j.find('origin') is not None]
+    assert vessel['thrusters']['left'] in positions
+    assert vessel['thrusters']['right'] in positions

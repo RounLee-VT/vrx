@@ -1,0 +1,32 @@
+# Example for run_surveys.py: what limits the accuracy of maps and of the change
+# between them. All runs with the same seed get the same waves, gusts, currents
+# and noise, so that two runs differ only in what their arguments say.
+#
+#   ros2 run vrx_gz run_surveys.py <this file> <new folder> --parallel 2
+
+common:
+  world: cliff_coast_epoch0
+  transects: auto
+  speed: 1.5
+  conditions: moderate
+
+seeds: [1, 2, 3]
+
+runs:
+  # Motion in waves and errors of the time stamps
+  calm: {conditions: calm}
+  moderate: {}
+  lidar_20ms_late: {set: time_offset.lidar=0.02}
+  sonar_20ms_late: {set: time_offset.sonar=0.02}
+
+  # GNSS errors and outages
+  rtk_interrupted: {set: gnss=rtk_interrupted}
+  rtk_outage: {set: gnss=rtk_outage}
+  differential: {set: gnss=differential}
+
+  # Route, with and without change of the terrain (epoch 1 and more in epoch 2)
+  other_route: {line_offset: 8}
+  epoch1: {world: cliff_coast_epoch1}
+  epoch1_other_route: {world: cliff_coast_epoch1, line_offset: 8}
+  epoch2: {world: cliff_coast_epoch2}
+  epoch2_other_route: {world: cliff_coast_epoch2, line_offset: 8}

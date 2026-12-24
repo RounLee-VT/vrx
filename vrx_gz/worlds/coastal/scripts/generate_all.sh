@@ -57,6 +57,8 @@ if [ "$SKIP_OV" -eq 0 ]; then
 else
   echo "== skipping ocean_view_norfolk (--skip-ocean-view)"
 fi
+echo "== survey lines (vrx_gz/config/*_survey_transects.yaml)"
+$PY gen_survey_lines.py
 echo "== material maps (LiDAR intensity / sonar backscatter)"
 $PY gen_material_maps.py $([ "$SKIP_OV" -eq 1 ] && echo "--worlds claytor_lake_calm nbs_surf_epoch0 nbs_surf_epoch1 nbs_surf_epoch2 cliff_coast_epoch0 cliff_coast_epoch1 cliff_coast_epoch2" || true)
 

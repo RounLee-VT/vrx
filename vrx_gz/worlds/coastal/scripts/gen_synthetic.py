@@ -34,7 +34,6 @@ import terrain_lib as tl
 VRX_GZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 MODELS = os.path.join(VRX_GZ, 'models')
 WORLDS = os.path.join(VRX_GZ, 'worlds')
-CONFIG = os.path.join(VRX_GZ, 'config')
 GT = os.path.join(WORLDS, 'coastal', 'ground_truth')
 
 # Nominal geodetic anchors (used for NavSat / GeoTIFF only).
@@ -540,21 +539,6 @@ def generate_nbs(args):
         json.dump(summary, f, indent=2)
     print(json.dumps(summary, indent=1))
 
-    # Repeat-survey transects (identical in every epoch).
-    lines = []
-    for i, xl in enumerate(np.arange(-300, 301, 25.0)):
-        lines.append({'id': i, 'start_xy': [float(xl), 260.0],
-                      'end_xy': [float(xl), 12.0]})
-    with open(os.path.join(CONFIG, 'nbs_survey_transects.yaml'), 'w') as f:
-        f.write('# Cross-shore survey lines (world ENU, m). Offshore -> onshore.\n'
-                '# Inshore ends stop ~10 m off the baseline shoreline; adjust\n'
-                '# for vessel draft / sea state.\n')
-        f.write('frame: world_enu\nspacing_m: 25.0\nlines:\n')
-        for ln in lines:
-            f.write(f"  - {{id: {ln['id']}, start: [{ln['start_xy'][0]}, "
-                    f"{ln['start_xy'][1]}], end: [{ln['end_xy'][0]}, "
-                    f"{ln['end_xy'][1]}]}}\n")
-
 
 def main():
     p = argparse.ArgumentParser(description=__doc__,
@@ -563,7 +547,7 @@ def main():
                    help='sea state for the NBS surf-zone worlds')
     p.add_argument('--only', choices=['lake', 'nbs'])
     args = p.parse_args()
-    for d in (MODELS, WORLDS, GT, CONFIG):
+    for d in (MODELS, WORLDS, GT):
         os.makedirs(d, exist_ok=True)
     if args.only in (None, 'lake'):
         generate_lake(args)

@@ -6,11 +6,17 @@
   ros2 launch vrx_gz coastal_survey.launch.py world:=claytor_lake_calm x:=0 y:=0 yaw:=0
   ros2 launch vrx_gz coastal_survey.launch.py conditions:=moderate seed:=2 \\
       set:="water_level=0.3 gnss=rtk_interrupted"
-  ros2 launch vrx_gz coastal_survey.launch.py vessel:=blueboat
+  ros2 launch vrx_gz coastal_survey.launch.py vessel:=blueboat transects:=auto lines:=3,4
+  ros2 launch vrx_gz coastal_survey.launch.py transects:=auto pose:=gnss \\
+      record:=/data/run1 exit_when_done:=true headless:=true rviz:=false
 
 Waves, tide, current, wind, GNSS quality and time stamp errors come from
 config/survey_conditions.yaml. The world file with these conditions, the robot
 description and a summary (survey.yaml) are kept in the log folder of the launch.
+
+With transects:=auto the vessel follows the survey lines of the world
+(config/*_survey_transects.yaml) from the start of the first one; with
+transects:=plan it waits for a nav_msgs/Path on /wamv/survey/plan.
 
 Besides the standard VRX bridges this starts:
   * /wamv/sensors/lidars/lidar_wamv_sensor/points contains uncompensated raw
@@ -33,6 +39,10 @@ Besides the standard VRX bridges this starts:
   * omniscan3d_sim: /wamv/sensors/sonars/omniscan3d/points (x y z angle tof pwr
     pt_type material) and .../os3d_point_set (Cerulean Ping Protocol packets,
     id 3104); pwr uses material-dependent backscatter
+  * battery_sim: /wamv/battery (sensor_msgs/BatteryState), energy used by the
+    thrusters and the hotel load of the vessel
+  * path_follower (with transects:=...): thrust commands, /wamv/survey/...
+  * ros2 bag record of the topics in config/survey_recording.yaml (record:=...)
   * RViz with config/coastal_survey.rviz (rviz:=true, default)
 
 See vrx_gz/worlds/coastal/README.md.
@@ -41,17 +51,22 @@ See vrx_gz/worlds/coastal/README.md.
 import json
 import math
 import os
+import shutil
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, LogInfo, OpaqueFunction,
-                            SetEnvironmentVariable)
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, LogInfo,
+                            OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable)
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch.logging import launch_config
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 import vrx_gz.launch
+from vrx_gz import path_following
 from vrx_gz import survey_conditions
 from vrx_gz import water as water_properties
 from vrx_gz.model import Model
@@ -70,22 +85,42 @@ def launch(context, *args, **kwargs):
 
     seed = int(cfg('seed'))
     wamv_share = get_package_share_directory('wamv_gazebo')
-    with open(os.path.join(wamv_share, 'urdf', 'vessels', f"{cfg('vessel')}.yaml")) as f:
+    vessel_file = os.path.join(wamv_share, 'urdf', 'vessels', f"{cfg('vessel')}.yaml")
+    with open(vessel_file) as f:
         vessel = yaml.safe_load(f)
+    conditions = survey_conditions.load(cfg('conditions'), cfg('set'))
     log_dir = launch_config.log_dir
+    if cfg('record'):
+        log_dir = os.path.abspath(os.path.expanduser(cfg('record')))
+        os.makedirs(log_dir)        # fails if it exists: recordings are never overwritten
+    world_file = os.path.join(share, 'worlds', f'{world}.sdf')
     conditions = survey_conditions.write_world(
-        os.path.join(share, 'worlds', f'{world}.sdf'), os.path.join(log_dir, f'{world}.sdf'),
-        survey_conditions.load(cfg('conditions'), cfg('set')), seed, vessel['wind'])
+        world_file, os.path.join(log_dir, f'{world}.sdf'), conditions, seed, vessel['wind'])
+    origin = survey_conditions.world_origin(world_file)
     water_level = conditions['water_level']
     water = conditions['water']
     if water['salinity'] is None:
         water['salinity'] = 0.0 if world.startswith('claytor_lake') else 20.0
+
+    transects = cfg('transects')
+    if transects == 'auto':
+        transects = os.path.join(share, 'config', f"{world.split('_')[0]}_survey_transects.yaml")
+    if transects not in ('', 'plan'):
+        shutil.copy(transects, os.path.join(log_dir, 'transects.yaml'))
+    with open(os.path.join(share, 'version.txt')) as f:
+        version = f.read().strip()
+    summary = {'version': version, 'world': world, 'origin': origin, 'vessel': cfg('vessel'),
+               'seed': seed, 'conditions': conditions,
+               'arguments': dict(context.launch_configurations)}
     with open(os.path.join(log_dir, 'survey.yaml'), 'w') as f:
-        yaml.safe_dump({'world': world, 'vessel': cfg('vessel'), 'seed': seed,
-                        'conditions': conditions}, f, sort_keys=False)
+        yaml.safe_dump(summary, f, sort_keys=False)
 
     with open(os.path.join(share, 'config', 'coastal_spawn_poses.yaml')) as f:
         pose = list(yaml.safe_load(f).get(world, [0, 0, 0, 0, 0, 0]))
+    if transects not in ('', 'plan'):
+        first = path_following.read_lines(transects, cfg('lines'), float(cfg('line_offset')))[0]
+        pose[:2] = first.start.tolist()
+        pose[5] = first.locate(first.start)[2]
     for i, k in enumerate(['x', 'y', 'z', 'R', 'P', 'yaw']):
         if cfg(k) != '':
             pose[i] = float(cfg(k))
@@ -174,6 +209,34 @@ def launch(context, *args, **kwargs):
                          'time_offset': conditions['time_offset']['sonar'],
                          'publish_channels': cfg('sonar_channels').lower() == 'true',
                          'seed': seed}]))
+        actions.append(Node(
+            package='vrx_gz', executable='battery_sim.py',
+            name='battery_sim', output='screen',
+            parameters=[{'use_sim_time': True, 'vessel_file': vessel_file}]))
+        if transects:
+            follower = Node(
+                package='vrx_gz', executable='path_follower.py',
+                name='path_follower', output='screen',
+                parameters=[{'use_sim_time': True, 'vessel_file': vessel_file,
+                             'transects': '' if transects == 'plan' else transects,
+                             'lines': ParameterValue(cfg('lines'), value_type=str),
+                             'line_offset': float(cfg('line_offset')),
+                             'speed': float(cfg('speed')), 'pose': cfg('pose'),
+                             'origin': origin,
+                             'exit_when_done': cfg('exit_when_done').lower() == 'true'}])
+            actions.append(follower)
+            if cfg('exit_when_done').lower() == 'true':
+                actions.append(RegisterEventHandler(OnProcessExit(
+                    target_action=follower,
+                    on_exit=[EmitEvent(event=Shutdown(reason='survey finished'))])))
+        if cfg('record'):
+            with open(os.path.join(share, 'config', 'survey_recording.yaml')) as f:
+                topics = yaml.safe_load(f)
+            actions.append(ExecuteProcess(
+                cmd=['ros2', 'bag', 'record', '--use-sim-time', '--storage', 'mcap',
+                     '--storage-preset-profile', 'zstd_fast',
+                     '--output', os.path.join(log_dir, 'bag'), '--topics', *topics],
+                name='recorder', output='screen'))
         if cfg('rviz').lower() == 'true':
             actions.append(Node(
                 package='rviz2', executable='rviz2', name='rviz2', output='log',
@@ -206,6 +269,22 @@ def generate_launch_description():
                               description='publish the signal of the 16 sonar receivers'),
         DeclareLaunchArgument('lidar_scan_mode', default_value='sequential',
                               description='sequential (default) | instantaneous'),
+        DeclareLaunchArgument('transects', default_value='',
+                              description='follow survey lines: auto (those of the world) | '
+                                          'path of a YAML file | plan (wait for a path)'),
+        DeclareLaunchArgument('lines', default_value='',
+                              description='ids of the lines, e.g. 3,4,5 (default: all)'),
+        DeclareLaunchArgument('line_offset', default_value='0.0',
+                              description='shift of all lines to their left [m]'),
+        DeclareLaunchArgument('speed', default_value='1.0',
+                              description='speed over ground on the lines [m/s]'),
+        DeclareLaunchArgument('pose', default_value='ground_truth',
+                              description='position used for steering: ground_truth | gnss | '
+                                          'odometry topic'),
+        DeclareLaunchArgument('exit_when_done', default_value='false',
+                              description='stop everything after the last line'),
+        DeclareLaunchArgument('record', default_value='',
+                              description='new folder for a recording with all settings'),
         DeclareLaunchArgument('rviz_config', default_value='',
                               description='RViz config (default: config/coastal_survey.rviz)'),
         DeclareLaunchArgument('sim_mode', default_value='full',

@@ -1,0 +1,29 @@
+# Topics recorded with record:=<folder> (coastal_survey.launch.py). Left out
+# because of their size: camera images, the LiDAR points before lidar_sim (they
+# contain returns from below the water) and the signals of the sonar channels.
+- /clock
+- /tf
+- /tf_static
+- /wamv/robot_description
+# Sensors
+- /wamv/sensors/lidars/lidar_wamv_sensor/points_filtered
+- /wamv/sensors/sonars/omniscan3d/points
+- /wamv/sensors/sonars/omniscan3d/os3d_point_set
+- /wamv/sensors/sonars/omniscan3d/end_ping_info
+- /wamv/sensors/imu/imu/data
+- /wamv/sensors/gps/gps/fix
+- /wamv/sensors/gps/gps/fix_mode
+# Ground truth
+- /wamv/ground_truth/odometry
+- /wamv/ground_truth/gps/fix
+- /wamv/ground_truth/water_surface
+- /wamv/ground_truth/water_velocity
+- /wamv/ground_truth/current
+- /wamv/ground_truth/wind
+# Vessel
+- /wamv/thrusters/left/thrust
+- /wamv/thrusters/right/thrust
+- /wamv/battery
+- /wamv/survey/leg
+- /wamv/survey/path
+- /wamv/survey/cross_track_error

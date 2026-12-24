@@ -73,6 +73,12 @@ WAVE_PARAMETER = re.compile(
     r'key:\s*"(\w+)"\s*value\s*\{\s*type:\s*\w+\s+\w+:\s*("[^"]*"|[^\s}]+)\s*\}')
 
 
+def world_origin(world_file):
+    """Latitude, longitude [deg] and altitude [m] of the origin of a world."""
+    origin = ElementTree.parse(world_file).find('.//spherical_coordinates')
+    return [float(origin.findtext(k)) for k in ('latitude_deg', 'longitude_deg', 'elevation')]
+
+
 def write_world(source, target, conditions, seed, wind_coefficients=None):
     """Write a copy of the world file `source` with the given conditions.
 
@@ -97,7 +103,8 @@ def write_world(source, target, conditions, seed, wind_coefficients=None):
         waves['direction'] = math.radians(conditions['waves']['direction_deg'])
     waves['seed'] = seed
     integers = ('number', 'seed')
-    text = [f'params {{ key: "model" value {{ type: STRING string_value: "{waves.pop("model")}" }} }}']
+    text = ['params { key: "model" value { type: STRING string_value: '
+            f'"{waves.pop("model")}" }} }}']
     for key, value in waves.items():
         kind = 'INT32 int_value' if key in integers else 'DOUBLE double_value'
         value = int(value) if key in integers else float(value)
