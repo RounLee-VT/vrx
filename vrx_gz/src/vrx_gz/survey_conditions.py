@@ -14,6 +14,12 @@ import xml.etree.ElementTree as ElementTree
 import yaml
 
 
+def as_float(value):
+    """ROS parameters of type double refuse whole numbers without a decimal point."""
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    return float(value) if whole else value
+
+
 def merge(base, changes, where=''):
     """Copy of the nested dict `base` with `changes` applied. Keys that `base`
     does not have are refused, so that a typing error cannot go unnoticed."""
@@ -26,7 +32,7 @@ def merge(base, changes, where=''):
             if not isinstance(value, dict):
                 raise ValueError(f"survey condition '{where}{key}' needs {sorted(base[key])}")
             value = merge(base[key], value, f'{where}{key}.')
-        result[key] = value
+        result[key] = as_float(value) if isinstance(base[key], float) else value
     return result
 
 
@@ -64,7 +70,8 @@ def load(name, overrides='', config=None):
     conditions = merge(merge(table['defaults'], chosen), parse_overrides(overrides))
     if conditions['gnss'] not in table['gnss']:
         raise ValueError(f"no GNSS entry '{conditions['gnss']}', use one of {list(table['gnss'])}")
-    conditions['gnss'] = table['gnss'][conditions['gnss']]
+    conditions['gnss'] = {key: as_float(value)
+                          for key, value in table['gnss'][conditions['gnss']].items()}
     return conditions
 
 

@@ -229,6 +229,7 @@ if(BUILD_TESTING)
       path_following
       rolling_scan
       sonar_acoustics
+      survey_batch
       survey_lines
       survey_conditions
       vessels

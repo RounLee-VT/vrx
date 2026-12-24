@@ -84,6 +84,8 @@ def launch(context, *args, **kwargs):
         raise ValueError('lidar_scan_mode must be sequential or instantaneous')
 
     seed = int(cfg('seed'))
+    if seed < 1:                # the wind plugin takes 0 for a random seed
+        raise ValueError('seed must be 1 or more')
     wamv_share = get_package_share_directory('wamv_gazebo')
     vessel_file = os.path.join(wamv_share, 'urdf', 'vessels', f"{cfg('vessel')}.yaml")
     with open(vessel_file) as f:
@@ -106,6 +108,7 @@ def launch(context, *args, **kwargs):
     if transects == 'auto':
         transects = os.path.join(share, 'config', f"{world.split('_')[0]}_survey_transects.yaml")
     if transects not in ('', 'plan'):
+        transects = os.path.abspath(os.path.expanduser(transects))
         shutil.copy(transects, os.path.join(log_dir, 'transects.yaml'))
     with open(os.path.join(share, 'version.txt')) as f:
         version = f.read().strip()
@@ -186,8 +189,8 @@ def launch(context, *args, **kwargs):
             name='lidar_sim', output='screen',
             parameters=[{'use_sim_time': True, 'world': world,
                          'water_level': water_level, 'margin': 0.0,
-                         'self_box_min': vessel['sensors']['self_box'][0],
-                         'self_box_max': vessel['sensors']['self_box'][1],
+                         'self_box_min': [float(v) for v in vessel['sensors']['self_box'][0]],
+                         'self_box_max': [float(v) for v in vessel['sensors']['self_box'][1]],
                          'time_offset': conditions['time_offset']['lidar'],
                          'seed': seed, 'scan_mode': lidar_scan_mode}]))
         gnss = dict(conditions['gnss'])
@@ -257,7 +260,8 @@ def generate_launch_description():
         DeclareLaunchArgument('set', default_value='',
                               description='single conditions, e.g. "water_level=0.3 gnss=single"'),
         DeclareLaunchArgument('seed', default_value='1',
-                              description='random draw of waves, gusts and sensor errors'),
+                              description='random draw of waves, gusts and sensor errors, '
+                                          '1 or more'),
         DeclareLaunchArgument('vessel', default_value='wamv16',
                               description='wamv16 | blueboat (wamv_gazebo/urdf/vessels)'),
         DeclareLaunchArgument('rviz', default_value='true',

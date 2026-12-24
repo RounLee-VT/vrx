@@ -148,6 +148,10 @@ def main():
             stop(job)
     write_table(output / 'summary.csv', summary.values())
     report(f'summary in {output / "summary.csv"}')
+    others = [f'{name} ({row["status"]})' for name, row in summary.items()
+              if row['status'] != 'finished']
+    if others:
+        report('not finished: ' + ', '.join(others))
 
 
 if __name__ == '__main__':

@@ -31,6 +31,7 @@ from launch_ros.actions import PushRosNamespace
 import vrx_gz.bridges
 
 import os
+import shlex
 import subprocess
 
 GYMKHANA_WORLDS = [
@@ -234,7 +235,7 @@ def simulation(world_name, headless=False, paused=False, extra_gz_args=''):
 
     gz_args.append(extra_gz_args)
 
-    gz_args.append(f'{world_name}.sdf')
+    gz_args.append(shlex.quote(f'{world_name}.sdf'))
 
     gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([os.path.join(

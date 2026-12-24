@@ -5,7 +5,8 @@
 #   set:="water_level=0.3 gnss=rtk_interrupted waves.period=4"
 #                                     single values, on top of the set
 #   seed:=2                           random draw of waves, gusts, current
-#                                     variation, GNSS errors and sensor noise
+#                                     variation, GNSS errors and sensor noise,
+#                                     1 or more
 #
 # Directions are where waves, wind and current go to, in degrees ENU
 # (0 = to the east, 90 = to the north).

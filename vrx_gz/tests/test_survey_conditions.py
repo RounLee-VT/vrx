@@ -40,6 +40,14 @@ def test_overrides():
     assert conditions['time_offset'] == {'lidar': -0.01, 'sonar': 0.0, 'gnss': 0.0}
 
 
+def test_whole_numbers():
+    """ROS nodes stop if a parameter of type double gets an integer."""
+    conditions = load('moderate', 'water_level=1 time_offset.gnss=1 gnss=rtk_interrupted')
+    assert isinstance(conditions['water_level'], float)
+    assert isinstance(conditions['time_offset']['gnss'], float)
+    assert not any(isinstance(v, int) for v in conditions['gnss'].values())
+
+
 @pytest.mark.parametrize('name, overrides', [
     ('moderate', 'wave.period=4'), ('moderate', 'waves.hs=4'), ('moderate', 'gnss=good'),
     ('moderate', 'waves=4'), ('moderate', 'water_level'), ('stormy', '')])

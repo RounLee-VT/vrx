@@ -30,6 +30,8 @@ def read_runs(path):
     """
     with open(path) as f:
         config = yaml.safe_load(f)
+    if min(config['seeds']) < 1:
+        raise ValueError('seeds must be 1 or more')
     return {f'{name}_seed{seed}': {**config.get('common', {}), **(own or {}), 'seed': seed}
             for name, own in config['runs'].items() for seed in config['seeds']}
 
