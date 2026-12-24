@@ -24,7 +24,8 @@ NOAA data and the rest procedurally, with exact ground truth.
 | `vrx_gz/models/*_terrain*/` | terrain meshes and textures (**generated, not in git**) |
 | `vrx_gz/launch/coastal_survey.launch.py` | launch: world + survey WAM-V + bridges + TF join + LiDAR/sonar post-processing + RViz |
 | `vrx_gz/config/coastal_survey.rviz` | RViz layout |
-| `vrx_gz/scripts/lidar_sim.py` | LiDAR: removes through-water and self returns; material-dependent intensity, detection limit, material label |
+| `vrx_gz/scripts/lidar_sim.py` | LiDAR: time-sliced 10 Hz sweeps; removes through-water and self returns; material-dependent intensity, detection limit, material label |
+| `vrx_gz/src/vrx_gz/{rolling_scan,lidar_returns}.py` | sweep assembly and LiDAR return model used by `lidar_sim.py` (tests in `vrx_gz/tests/`) |
 | `vrx_gz/src/vrx_gz/coastal_materials.py`, `vrx_gz/config/coastal_materials.yaml` | material map lookup and material property table (LiDAR reflectivity, sonar backscatter) |
 | `vrx_gz/scripts/omniscan3d_sim.py` | Omniscan 3D output: along-track beam merge, TOF, power, `OS3D_POINT_SET` packets |
 | `vrx_gz/config/coastal_spawn_poses.yaml` | default spawn pose per world |
@@ -71,7 +72,7 @@ vertical bias against the GT DEM (σ 0.02 m).
 
 | Sensor | Position (m) | Orientation | ROS topic (frame) |
 |---|---|---|---|
-| 3D LiDAR 16-beam ±15°, 10 Hz | (0.70, 0.00, 2.30) | level (rpy 0 0 0) | `/wamv/sensors/lidars/lidar_wamv_sensor/points` (raw), `.../points_filtered` (above water, no self-hits) |
+| 3D LiDAR 16-beam ±15°, 10 Hz sweeps | (0.70, 0.00, 2.30) | level (rpy 0 0 0) | `/wamv/sensors/lidars/lidar_wamv_sensor/points` (raw), `.../points_filtered` (above water, no self-hits); both with per-point `time` |
 | Omniscan 3D 450 SS proxy | (0.40, 0.00, −0.30), ~0.4 m below waterline | nadir; sensor frame x = down, y = starboard | `/wamv/sensors/sonars/omniscan3d/points` (x y z angle tof pwr pt_type), `.../os3d_point_set` (raw packets), plus a `material` label field; raw ray geometry: `/wamv/sensors/lidars/omniscan3d_sensor/points` |
 | IMU 200 Hz | (0.30, −0.20, 1.30) | aligned | `/wamv/sensors/imu/imu/data` |
 | GPS (NavSat) | (−0.85, 0.00, 1.30) | aligned | `/wamv/sensors/gps/gps/fix` |
@@ -84,6 +85,15 @@ transform, so every sensor frame resolves in `world`.
 
 **LiDAR post-processing (`lidar_sim.py`, topic `points_filtered`).** Use this topic rather than the raw cloud.
 
+* **Sweep timing:** Gazebo renders full 360° snapshots at 50 Hz. Five
+  successive snapshots contribute one 72° sector each to a 10 Hz sweep, so the
+  cloud contains real motion distortion. `time` is the offset of each point
+  from `header.stamp` (0–80 ms in 20 ms steps); nothing is deskewed. Motion
+  within a sector is not modelled. `lidar_scan_mode:=instantaneous` gives
+  undistorted sweeps (`time` = 0). The raw `points` topic has the same timing.
+* **Lost snapshots:** a snapshot is ~1 MB, so `lidar_sim` subscribes with
+  RELIABLE QoS (with best effort only 25–33 of the 50 Hz arrived). The node logs
+  missed snapshots every 5 s; they make a sweep longer, `time` stays correct.
 * **Through-water returns:** VRX GPU LiDARs ignore the wave visual (visibility
   mask 7), so raw beams pass through the water and return the seabed; in the
   cliff world this is 55–75 % of the points. A real near-IR LiDAR gets no such
@@ -101,8 +111,14 @@ transform, so every sensor frame resolves in `world`.
     back to the ground-truth DEM normal for grazing terrain hits.
 * **Detection limit:** returns with `ρ·cos θᵢ·(100 m / r)² < 0.10` are
   dropped, i.e. a 10 % target is detected out to 100 m. Dark or grazing
-  surfaces therefore drop out at long range.
-* **Output fields:** `x y z intensity signal_db ring material`.
+  surfaces therefore drop out at long range. To keep every return:
+  `ros2 param set /lidar_sim detection_min_reflectivity 0.0`.
+* **Range accuracy:** compared with exact ray casting of the cliff mesh at the
+  ground-truth pose, the median error normal to the surface grows from 1.3 cm
+  (0–20 m) to 4.0 cm (90–130 m), without directional bias. The configured range
+  noise is only 1 cm; the rest comes from Gazebo's GPU ray rendering. It is the
+  error floor of any map built from these clouds.
+* **Output fields:** `x y z intensity ring material time signal_db`.
   `signal_db = 10 log10(ρ cos θᵢ / r²)` is the range-dependent return
   strength, and `material` is a ground-truth label.
 

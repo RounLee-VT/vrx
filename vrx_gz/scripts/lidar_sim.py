@@ -1,213 +1,224 @@
 #!/usr/bin/env python3
-"""LiDAR post-processing for the coastal survey worlds.
+"""Simulated spinning LiDAR: time-sliced sweeps with material-dependent returns.
 
-Gazebo GPU LiDARs return geometry only: their `intensity` channel is a single
-per-visual laser_retro value (0 here), and VRX LiDARs ignore the wave visual
-(visibility_mask 7), so beams pass through the water and return the seabed.
-This node turns the raw organised cloud into a more realistic sensor output:
+Gazebo renders full 360-degree snapshots at 50 Hz. Five successive snapshots
+contribute one 72-degree sector each to an uncompensated 10-Hz sweep
+(vrx_gz/rolling_scan.py). Both output clouds share the sweep header and the
+per-point ``time`` field (seconds since header.stamp); neither is deskewed.
 
-1. Water: removes returns below the water level (world z < water_level +
-   margin), using the TF at scan time. A real near-IR LiDAR gets no returns
-   through water.
-2. Own vessel: removes hits inside a crop box around the hull.
-3. Intensity (Velodyne-style calibrated reflectivity, 0-100 for diffuse
-   targets):
-       intensity = 100 * rho(material) * cos(theta_i) * (1 + noise)
-   rho comes from the world's material map (vrx_gz/coastal_materials.py,
-   config/coastal_materials.yaml). theta_i is the incidence angle, from the
-   local surface normal estimated on the organised scan grid, falling back
-   to the ground-truth DEM normal for grazing hits on terrain.
-4. Detection limit: drops weak returns, where
-       rho * cos(theta_i) * (ref_range / r)^2 < min_reflectivity
-   (by default a 10 % target is detected out to 100 m), so dark or grazing
-   surfaces drop out at long range.
-
-Output fields: x y z intensity signal_db ring material
-  signal_db  10 log10(rho cos(theta_i) / r^2), range-dependent return strength
-  material   material id (ground-truth label, see coastal_materials.yaml)
+  points           every ray return, including the seabed seen through the
+                   water: VRX LiDARs ignore the wave visual (visibility_mask 7).
+                   Geometry only, intensity is always 0.
+  points_filtered  what a near-IR LiDAR would report. Returns below the water
+                   level and from the own hull are removed, intensity follows
+                   from surface material and incidence angle, and returns below
+                   the detection limit are dropped (vrx_gz/lidar_returns.py).
+                   Extra fields: material (ground-truth label, see
+                   config/coastal_materials.yaml) and signal_db.
 """
+
+from collections import deque
 
 import numpy as np
 import rclpy
-from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from sensor_msgs.msg import PointCloud2, PointField
 from sensor_msgs_py import point_cloud2 as pc2
 import tf2_ros
 
 from vrx_gz.coastal_materials import MaterialMap
+from vrx_gz.lidar_returns import grid_normals, surface_returns
+from vrx_gz.rolling_scan import RollingScanAssembler
 
-OUT_DTYPE = np.dtype({
-    'names': ['x', 'y', 'z', 'intensity', 'signal_db', 'ring', 'material'],
-    'formats': ['<f4', '<f4', '<f4', '<f4', '<f4', '<u2', 'u1'],
-    'offsets': [0, 4, 8, 12, 16, 20, 22], 'itemsize': 24})
-OUT_FIELDS = [
-    PointField(name='x', offset=0, datatype=PointField.FLOAT32, count=1),
-    PointField(name='y', offset=4, datatype=PointField.FLOAT32, count=1),
-    PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
-    PointField(name='intensity', offset=12, datatype=PointField.FLOAT32, count=1),
-    PointField(name='signal_db', offset=16, datatype=PointField.FLOAT32, count=1),
-    PointField(name='ring', offset=20, datatype=PointField.UINT16, count=1),
-    PointField(name='material', offset=22, datatype=PointField.UINT8, count=1),
-]
+# A snapshot is ~1 MB, sent as many DDS fragments. With best effort one lost
+# fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived.
+SNAPSHOT_QOS = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+
+RAW_DTYPE = np.dtype({
+    'names': ['x', 'y', 'z', 'intensity', 'ring', 'time'],
+    'formats': ['<f4', '<f4', '<f4', '<f4', '<u2', '<f4'],
+    'offsets': [0, 4, 8, 12, 16, 20], 'itemsize': 24})
+FILTERED_DTYPE = np.dtype({
+    'names': ['x', 'y', 'z', 'intensity', 'ring', 'material', 'time', 'signal_db'],
+    'formats': ['<f4', '<f4', '<f4', '<f4', '<u2', '|u1', '<f4', '<f4'],
+    'offsets': [0, 4, 8, 12, 16, 18, 20, 24], 'itemsize': 28})
+FIELD_TYPES = {'<f4': PointField.FLOAT32, '<u2': PointField.UINT16, '|u1': PointField.UINT8}
+
+
+def seconds(stamp):
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 def quat_to_matrix(q):
     x, y, z, w = q.x, q.y, q.z, q.w
     return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-
-
-def grid_normals(P, valid, rel_tol=0.1, abs_tol=0.5, wrap_cols=True):
-    """Surface normals (sensor frame) on an organised (rows, cols, 3) grid.
-
-    Uses central differences, falling back to one-sided ones; a neighbour is
-    rejected when its range differs by more than max(abs_tol, rel_tol * r)
-    (depth discontinuity). Returns (normals, ok)."""
-    R = np.linalg.norm(P, axis=-1)
-
-    def tangent(axis, wrap):
-        def shift(a, k):
-            if wrap:
-                return np.roll(a, -k, axis=axis)
-            out = np.roll(a, -k, axis=axis)
-            idx = [slice(None)] * a.ndim
-            idx[axis] = slice(-k, None) if k > 0 else slice(None, -k)
-            out[tuple(idx)] = np.nan if a.dtype.kind == 'f' else False
-            return out
-        Pf, Pb = shift(P, 1), shift(P, -1)
-        Rf, Rb = shift(R, 1), shift(R, -1)
-        vf, vb = shift(valid, 1), shift(valid, -1)
-        tol = np.maximum(abs_tol, rel_tol * R)
-        okf = valid & vf & (np.abs(Rf - R) <= tol)
-        okb = valid & vb & (np.abs(Rb - R) <= tol)
-        t = np.where((okf & okb)[..., None], Pf - Pb,
-                     np.where(okf[..., None], Pf - P, np.where(okb[..., None], P - Pb, 0.0)))
-        return np.nan_to_num(t), okf | okb
-
-    th, okh = tangent(1, wrap_cols)
-    tv, okv = tangent(0, False)
-    n = np.cross(th, tv)
-    nn = np.linalg.norm(n, axis=-1)
-    ok = okh & okv & (nn > 1e-9)
-    return n / np.maximum(nn, 1e-12)[..., None], ok
+        [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
+        [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
+        [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)]])
 
 
 class LidarSim(Node):
     def __init__(self):
         super().__init__('lidar_sim')
         p = self.declare_parameter
-        p('input_topic', '/wamv/sensors/lidars/lidar_wamv_sensor/points')
+        p('input_topic', '/wamv/sensors/lidars/lidar_wamv_sensor/points_instantaneous')
+        p('raw_output_topic', '/wamv/sensors/lidars/lidar_wamv_sensor/points')
         p('output_topic', '/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered')
+        p('scan_mode', 'sequential')
+        p('scan_slices', 5)
+        p('sensor_rate_hz', 50.0)
         p('world', '')
         p('world_frame', 'world')
         p('water_level', 0.0)
         p('margin', 0.0)
+        p('tf_wait_sec', 0.2)                  # sim time a snapshot may wait for its TF
         p('self_frame', 'wamv/wamv/base_link')
         p('self_box_min', [-2.7, -1.4, -0.6])
         p('self_box_max', [2.7, 1.4, 2.25])
         p('reflectivity_noise', 0.05)          # relative (1 sigma)
         p('detection_ref_range', 100.0)
-        p('detection_min_reflectivity', 0.10)
+        p('detection_min_reflectivity', 0.10)  # 0 keeps every return
         p('default_incidence_cos', 0.7)
-        p('seed', 0)
+        p('seed', 0)                           # 0: random (logged)
         self.g = lambda k: self.get_parameter(k).value  # noqa: E731
-        self.rng = np.random.default_rng(self.g('seed') or None)
+        seed = self.g('seed') or int(np.random.default_rng().integers(1, 2**31))
+        self.rng = np.random.default_rng(seed)
         self.materials = MaterialMap(self.g('world'))
         if not self.materials.available:
             self.get_logger().warn(f"no material map for world '{self.g('world')}': "
                                    "using 'unknown' material everywhere")
+        self.assembler = RollingScanAssembler(
+            self.g('scan_slices'), self.g('sensor_rate_hz'), self.g('scan_mode'))
+        self.pending = deque()
+        self.hull_pose = None
+        self.input_count = self.sweeps = self.sweeps_without_tf = 0
+        self.reported = (0, 0, 0, 0)
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
-        # Reliable: compatible with both reliable (RViz) and best-effort subscribers.
-        self.pub = self.create_publisher(PointCloud2, self.g('output_topic'), 5)
-        self.create_subscription(PointCloud2, self.g('input_topic'), self.cb,
-                                 qos_profile_sensor_data)
-        self.warned = False
+        self.raw_pub = self.create_publisher(PointCloud2, self.g('raw_output_topic'), 5)
+        self.filtered_pub = self.create_publisher(PointCloud2, self.g('output_topic'), 5)
+        self.subscription = self.create_subscription(
+            PointCloud2, self.g('input_topic'), self.cb, SNAPSHOT_QOS)
+        self.watchdog = self.create_timer(5.0, self.check_input)
+        self.get_logger().info(f"waiting for native LiDAR on {self.g('input_topic')} "
+                               f"(noise seed {seed})")
 
-    def lookup(self, target, source, stamp):
-        # Transform at the scan time: the hull pitches/rolls in waves, and a
-        # 1 deg attitude error is ~1.7 m in height at 100 m range.
+    def check_input(self):
+        if self.input_count == 0:
+            self.get_logger().warn(f"no LiDAR input on {self.g('input_topic')}; "
+                                   "check bridge, simulator and workspace sourcing")
+            return
+        now = (self.input_count, self.assembler.missed_snapshots,
+               self.sweeps, self.sweeps_without_tf)
+        got, missed, sweeps, no_tf = (a - b for a, b in zip(now, self.reported))
+        self.reported = now
+        self.get_logger().info(f'last 5 s: {got} snapshots, {missed} missed, {sweeps} sweeps')
+        if missed > 0.05 * (got + missed):
+            self.get_logger().warn('missed snapshots make sweeps longer and less frequent')
+        if no_tf:
+            self.get_logger().warn(f"{no_tf} sweeps left out of points_filtered: no TF "
+                                   f"from {self.g('world_frame')} to the LiDAR")
+
+    def lookup(self, target, frame, stamp):
+        """(R, t) target <- frame, or None. Does not wait: tf2 would sleep in
+        this callback, and the TF subscription shares its thread."""
         try:
-            tf = self.tf_buffer.lookup_transform(target, source, Time.from_msg(stamp),
-                                                 timeout=Duration(seconds=0.05))
-        except tf2_ros.ExtrapolationException:
-            tf = self.tf_buffer.lookup_transform(target, source, Time())
+            tf = self.tf_buffer.lookup_transform(target, frame, stamp)
+        except tf2_ros.TransformException:
+            return None
         t = tf.transform.translation
         return quat_to_matrix(tf.transform.rotation), np.array([t.x, t.y, t.z])
 
     def cb(self, msg):
-        g = self.g
-        try:
-            Rw, tw = self.lookup(g('world_frame'), msg.header.frame_id, msg.header.stamp)
-        except tf2_ros.TransformException as e:
-            if not self.warned:
-                self.get_logger().warn(f"waiting for TF {g('world_frame')} <- "
-                                       f'{msg.header.frame_id}: {e}')
-                self.warned = True
+        self.input_count += 1
+        now = seconds(msg.header.stamp)
+        if self.pending and now <= seconds(self.pending[-1].header.stamp):
+            self.pending.clear()               # simulation was reset
+        self.pending.append(msg)
+        # Use the TF at the scan time: the hull pitches/rolls in waves, and a
+        # 1 deg attitude error is ~1.7 m in height at 100 m range.
+        while self.pending:
+            header = self.pending[0].header
+            pose = self.lookup(self.g('world_frame'), header.frame_id,
+                               Time.from_msg(header.stamp))
+            if pose is None and now - seconds(header.stamp) < self.g('tf_wait_sec'):
+                return
+            self.process(self.pending.popleft(), pose)
+
+    def process(self, msg, pose):
+        stamp = seconds(msg.header.stamp)
+        columns = self.assembler.columns(stamp, msg.header, msg.width)
+        if columns is None:
             return
-        names = [f.name for f in msg.fields]
-        raw = pc2.read_points(msg, skip_nans=False)
-        rows = max(msg.height, 1)
-        P = np.stack([raw['x'], raw['y'], raw['z']], -1).astype(np.float64).reshape(rows, -1, 3)
-        ring = (np.asarray(raw['ring']).reshape(rows, -1) if 'ring' in names
-                else np.repeat(np.arange(rows)[:, None], P.shape[1], 1))
-        R = np.linalg.norm(P, axis=-1)
-        valid = np.isfinite(P).all(-1) & (R > 0)
-        P0 = np.where(valid[..., None], P, 0.0)
+        # One extra column on each side, for the surface normals only.
+        cols = np.arange(columns[0] - 1, columns[1] + 1) % msg.width
+        grid = pc2.read_points(msg, skip_nans=False).reshape(msg.height, msg.width)[:, cols]
+        P = np.stack([grid['x'], grid['y'], grid['z']], -1).astype(np.float64)
+        P[~np.isfinite(P).all(axis=-1)] = 0.0
+        valid = np.any(P != 0.0, axis=-1)
+        normals, has_normal = grid_normals(P, valid)
+        grid, P, valid, normals, has_normal = (
+            a[:, 1:-1] for a in (grid, P, valid, normals, has_normal))
 
-        Pw = P0 @ Rw.T + tw
-        keep = valid & (Pw[..., 2] >= g('water_level') + g('margin'))
-        try:
-            Rs, ts = self.lookup(g('self_frame'), msg.header.frame_id, msg.header.stamp)
-            Ps = P0 @ Rs.T + ts
-            lo, hi = np.array(g('self_box_min')), np.array(g('self_box_max'))
-            keep &= ~np.all((Ps >= lo) & (Ps <= hi), axis=-1)
-        except tf2_ros.TransformException:
-            pass
+        raw = np.zeros(int(valid.sum()), dtype=RAW_DTYPE)
+        raw['x'], raw['y'], raw['z'] = P[valid].T
+        raw['intensity'], raw['ring'] = grid['intensity'][valid], grid['ring'][valid]
+        filtered = None
+        if pose is not None:
+            filtered = self.filter(grid, P, valid, normals, has_normal, pose, msg.header.frame_id)
 
-        # incidence angle: scan-grid normal, else ground-truth DEM normal
-        n_grid, ok_grid = grid_normals(P0, valid)
-        idx = np.flatnonzero(keep)
-        u = P0.reshape(-1, 3)[idx] / R.reshape(-1)[idx, None]
-        ids, n_dem_w = self.materials.classify(Pw.reshape(-1, 3)[idx])
-        cos_i = np.full(len(idx), g('default_incidence_cos'))
-        has_dem = np.isfinite(n_dem_w).all(axis=1)
-        cos_i[has_dem] = np.abs(np.einsum('ij,ij->i', n_dem_w[has_dem] @ Rw, u[has_dem]))
-        og = ok_grid.reshape(-1)[idx]
-        cos_i[og] = np.abs(np.einsum('ij,ij->i', n_grid.reshape(-1, 3)[idx][og], u[og]))
-        cos_i = np.clip(cos_i, 0.05, 1.0)
+        complete = self.assembler.add(stamp, msg.header, raw, filtered)
+        if complete is None:
+            return
+        header, raw_sweep, filtered_sweep = complete
+        self.sweeps += 1
+        self.raw_pub.publish(self.make_cloud(header, raw_sweep))
+        if filtered_sweep is None:
+            self.sweeps_without_tf += 1
+        else:
+            self.filtered_pub.publish(self.make_cloud(header, filtered_sweep))
 
-        rho = self.materials.table.reflectivity[ids]
-        r = R.reshape(-1)[idx]
-        detect = rho * cos_i * (g('detection_ref_range') / r) ** 2 >= g('detection_min_reflectivity')
-        noise = 1.0 + self.rng.normal(0.0, g('reflectivity_noise'), len(idx))
-        intensity = np.clip(100.0 * rho * cos_i * noise, 0.0, 255.0)
-        signal_db = 10.0 * np.log10(rho * cos_i / r ** 2)
+    def filter(self, grid, P, valid, normals, has_normal, pose, frame):
+        g = self.g
+        rot, trans = pose
+        keep = valid & ((P @ rot.T + trans)[..., 2] >= g('water_level') + g('margin'))
+        if self.hull_pose is None:             # rigid mount: look it up once
+            self.hull_pose = self.lookup(g('self_frame'), frame, Time())
+        if self.hull_pose is not None:
+            on_vessel = P @ self.hull_pose[0].T + self.hull_pose[1]
+            keep &= ~np.all((on_vessel >= g('self_box_min')) &
+                            (on_vessel <= g('self_box_max')), axis=-1)
 
-        sel = detect
-        out = np.zeros(int(sel.sum()), dtype=OUT_DTYPE)
-        pts = P0.reshape(-1, 3)[idx][sel]
-        out['x'], out['y'], out['z'] = pts[:, 0], pts[:, 1], pts[:, 2]
-        out['intensity'] = intensity[sel]
-        out['signal_db'] = signal_db[sel]
-        out['ring'] = ring.reshape(-1)[idx][sel]
-        out['material'] = ids[sel]
+        intensity, signal_db, material, detected = surface_returns(
+            P[keep], normals[keep], has_normal[keep], rot, trans, self.materials, self.rng,
+            noise=g('reflectivity_noise'), ref_range=g('detection_ref_range'),
+            min_reflectivity=g('detection_min_reflectivity'),
+            default_cos=g('default_incidence_cos'))
+        out = np.zeros(int(detected.sum()), dtype=FILTERED_DTYPE)
+        out['x'], out['y'], out['z'] = P[keep][detected].T
+        out['intensity'] = intensity[detected]
+        out['ring'] = grid['ring'][keep][detected]
+        out['material'] = material[detected]
+        out['signal_db'] = signal_db[detected]
+        return out
 
+    @staticmethod
+    def make_cloud(header, records):
+        dtype = records.dtype
         cloud = PointCloud2()
-        cloud.header = msg.header
-        cloud.height, cloud.width = 1, len(out)
-        cloud.fields = OUT_FIELDS
+        cloud.header = header
+        cloud.height, cloud.width = 1, len(records)
+        cloud.fields = [PointField(name=name, offset=dtype.fields[name][1], count=1,
+                                   datatype=FIELD_TYPES[dtype.fields[name][0].str])
+                        for name in dtype.names]
         cloud.is_bigendian = False
-        cloud.point_step = OUT_DTYPE.itemsize
+        cloud.point_step = dtype.itemsize
         cloud.row_step = cloud.point_step * cloud.width
         cloud.is_dense = True
-        cloud.data = out.tobytes()
-        self.pub.publish(cloud)
+        cloud.data = records.tobytes()
+        return cloud
 
 
 def main():

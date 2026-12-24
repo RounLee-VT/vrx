@@ -110,9 +110,18 @@ class Model:
             link_name = value[0]
             sensor_type = value[1]
 
-            bridges.extend(
-                vrx_gz.payload_bridges.payload_bridges(
-                    world_name, self.model_name, link_name, sensor_name, sensor_type))
+            sensor_bridges = vrx_gz.payload_bridges.payload_bridges(
+                world_name, self.model_name, link_name, sensor_name, sensor_type)
+            # Coastal survey routes the simulator's instantaneous cloud to an
+            # internal ROS topic. lidar_sim publishes the time-sliced raw scan
+            # under the original /wamv/.../points name.
+            if (sensor_name == 'lidar_wamv_sensor' and
+                    getattr(self, 'lidar_bridge_input', None)):
+                for bridge in sensor_bridges:
+                    if (bridge.ros_type == 'sensor_msgs/msg/PointCloud2' and
+                            bridge.ros_topic.endswith('/points')):
+                        bridge.ros_topic = self.lidar_bridge_input
+            bridges.extend(sensor_bridges)
 
             if sensor_type == sdf.Sensortype.CAMERA:
                 ros_sensor_prefix = f'sensors/cameras/{sensor_name}'

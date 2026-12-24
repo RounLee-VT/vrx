@@ -65,7 +65,8 @@ ros2 launch vrx_gz coastal_survey.launch.py world:=cliff_coast_epoch0
 | `nbs_surf_epoch0/1/2` | surf zone / nature-based solution monitoring |
 | `ocean_view_norfolk` | real Hampton Roads topobathy (NOAA CUDEM) |
 
-Options: `rviz:=false`, `headless:=true`, and spawn overrides
+Options: `rviz:=false`, `headless:=true`, `lidar_scan_mode:=instantaneous`
+(LiDAR sweeps without motion distortion), and spawn overrides
 `x:= y:= z:= R:= P:= yaw:=` (defaults in `vrx_gz/config/coastal_spawn_poses.yaml`).
 
 Keyboard teleop, in a second terminal:
@@ -78,7 +79,7 @@ Main topics:
 
 | Data | Topic |
 |---|---|
-| LiDAR (above water, with intensity) | `/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered` |
+| LiDAR (above water, with intensity and per-point `time`) | `/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered` |
 | Sonar point cloud | `/wamv/sensors/sonars/omniscan3d/points` |
 | Sonar `OS3D_POINT_SET` packets | `/wamv/sensors/sonars/omniscan3d/os3d_point_set` |
 | IMU / GPS | `/wamv/sensors/imu/imu/data`, `/wamv/sensors/gps/gps/fix` |
