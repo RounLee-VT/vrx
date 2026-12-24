@@ -12,8 +12,13 @@ work:
   coast, an NBS surf zone (living shoreline, oyster sills, breakwaters), and a
   real NOAA topobathy site at Ocean View, Norfolk VA. The cliff and NBS worlds
   come in three repeat-survey epochs with exact change ground truth.
-* **Survey WAM-V** — 3D LiDAR, an Omniscan 3D 450 SS sonar proxy, IMU, GPS,
-  camera and ground-truth odometry, with material-dependent intensity.
+* **Survey vessels** — WAM-V 16 or BlueBoat with 3D LiDAR (material-dependent
+  intensity), an Omniscan 3D 450 SS sonar simulated from the sound waves, IMU,
+  GNSS and camera, with realistic errors next to the exact ground truth.
+* **Survey conditions** — irregular waves, tide, current, wind and the quality of
+  the sensors, from one file and with a seed.
+* **Autonomy** — survey lines or plans of your own, path following, energy use,
+  recording, and batches of runs with a summary.
 * **Launch + RViz** — one command brings up a world, the vessel and a preset
   RViz layout.
 
@@ -65,9 +70,11 @@ ros2 launch vrx_gz coastal_survey.launch.py world:=cliff_coast_epoch0
 | `nbs_surf_epoch0/1/2` | surf zone / nature-based solution monitoring |
 | `ocean_view_norfolk` | real Hampton Roads topobathy (NOAA CUDEM) |
 
-Options: `rviz:=false`, `headless:=true`, `lidar_scan_mode:=instantaneous`
-(LiDAR sweeps without motion distortion), and spawn overrides
-`x:= y:= z:= R:= P:= yaw:=` (defaults in `vrx_gz/config/coastal_spawn_poses.yaml`).
+Options: `conditions:=moderate seed:=2` (waves, wind, current), `vessel:=blueboat`,
+`transects:=auto` (follow the survey lines), `record:=<new folder>`, `rviz:=false`,
+`headless:=true`, `lidar_scan_mode:=instantaneous` (LiDAR sweeps without motion
+distortion), and spawn overrides `x:= y:= z:= R:= P:= yaw:=` (defaults in
+`vrx_gz/config/coastal_spawn_poses.yaml`).
 
 Keyboard teleop, in a second terminal:
 
@@ -83,7 +90,7 @@ Main topics:
 | Sonar point cloud | `/wamv/sensors/sonars/omniscan3d/points` |
 | Sonar `OS3D_POINT_SET` packets | `/wamv/sensors/sonars/omniscan3d/os3d_point_set` |
 | IMU / GPS | `/wamv/sensors/imu/imu/data`, `/wamv/sensors/gps/gps/fix` |
-| Ground-truth pose | `/wamv/ground_truth/odometry` |
+| Ground truth of vessel, water, wind | `/wamv/ground_truth/odometry`, `.../water_surface`, `.../water_velocity`, `.../current`, `.../wind` |
 
 Ground truth for each world (DEMs, class masks, change maps, material maps) is
 written to `vrx_gz/worlds/coastal/ground_truth/`.

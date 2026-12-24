@@ -23,11 +23,11 @@ NOAA data and the rest procedurally, with exact ground truth.
 | `vrx_gz/worlds/{claytor_lake_calm,cliff_coast_epoch0-2,nbs_surf_epoch0-2,ocean_view_norfolk}.sdf` | worlds |
 | `vrx_gz/models/*_terrain*/`, `vrx_gz/models/irregular_waves/` | terrain and water surface (meshes are **generated, not in git**) |
 | `vrx_gz/launch/coastal_survey.launch.py` | launch: world, survey vessel, sensors, ground truth, path following, recording, RViz |
-| `vrx_gz/config/survey_conditions.yaml` | waves, tide, current, wind, GNSS quality, time stamp errors |
+| `vrx_gz/config/survey_conditions.yaml` | waves, tide, current, wind, GNSS and IMU quality, time stamp errors |
 | `vrx_urdf/wamv_gazebo/urdf/vessels/*.yaml` | survey vessels: hull, drag, thrusters, sensor positions, power |
 | `vrx_gz/config/*_survey_transects.yaml` | survey lines of each world |
 | `vrx_gz/config/survey_recording.yaml`, `vrx_gz/config/survey_experiments.yaml` | recorded topics, example of a list of runs |
-| `vrx_gz/scripts/` | nodes: `lidar_sim`, `omniscan3d_sim`, `gnss_sim`, `path_follower`, `battery_sim`; `run_surveys.py` does many surveys |
+| `vrx_gz/scripts/` | nodes: `lidar_sim`, `omniscan3d_sim`, `gnss_sim`, `imu_sim`, `path_follower`, `battery_sim`; `run_surveys.py` does many surveys |
 | `vrx_gz/src/vrx_gz/`, `vrx_gz/src/*.cc` | models behind the nodes, wave, buoyancy, drag and wind plugins, sonar signal (tests in `vrx_gz/tests/`) |
 | `vrx_gz/config/coastal_materials.yaml` | LiDAR reflectivity and sonar backscatter per material |
 | `vrx_gz/config/coastal_spawn_poses.yaml` | default spawn pose per world |
@@ -65,15 +65,18 @@ use `coastal_survey.launch.py`.
 The survey launch limits Gazebo to this computer (`GZ_IP=127.0.0.1`). Gazebo
 announces its topics on every network interface; with several of them (docker)
 its buffers overflow and a bridge can miss a topic for good, typically `/clock`.
-Set `GZ_IP` yourself to connect another computer.
+Set `GZ_IP` yourself to connect another computer. To begin again, start a new
+launch: a reset of the world in Gazebo removes the vessel.
 
 ## Survey conditions
 
 `conditions:=` chooses a set of [`survey_conditions.yaml`](../../config/survey_conditions.yaml)
 or a file of your own, `set:="water_level=0.3 gnss=rtk_interrupted"` changes
-single values, and `seed:=` draws waves, gusts, current variation and all sensor
-errors. Two runs with the same seed have the same waves and errors. Without
-`conditions:=` only the waves of the world file act.
+single values, and `seed:=` (1 or more) draws waves, gusts, current variation and
+all sensor errors. These depend on the seed and the simulation time only, so two
+runs with the same seed and the same route give the same data (except for the
+noise of the camera, which comes from Gazebo). Without `conditions:=` only the
+waves of the world file and the usual sensor errors act.
 
 | Set | Waves (Hs, Tp) | Wind | Current |
 |---|---|---|---|
@@ -83,8 +86,8 @@ errors. Two runs with the same seed have the same waves and errors. Without
 | `rough` | 1.0 m, 4.5 s | 8.7 m/s | 0.3 m/s |
 
 Other keys: tide (`water_level`), temperature and salinity (buoyancy, sound
-speed and absorption follow), the sound speed set in the sonar, GNSS quality and
-errors of the time stamps of LiDAR, sonar and GNSS.
+speed and absorption follow), the sound speed set in the sonar, GNSS and IMU
+quality and errors of the time stamps of LiDAR, sonar, GNSS and IMU.
 
 **Waves.** 100 random components with a JONSWAP spectrum, limited by the water
 depth (TMA), with directional spreading and the dispersion relation of finite
@@ -106,10 +109,22 @@ horizontal / vertical; sources in `src/vrx_gz/gnss_errors.py`:
 | `differential` | 0.90 / 2.5 m | |
 | `single` | 1.5 / 3.6 m | |
 
+**IMU** (`imu_sim`). Angular velocity and acceleration have the white noise and
+the bias of the IMU of VRX plus a slow drift of the bias. The orientation has a
+slowly varying error (time constant 100 s, assumed) with the sizes of the
+[SBG Ellipse series](https://support.sbg-systems.com/sc/el/latest/ellipse-documentation/performance-specifications):
+
+| `imu=` | Roll, pitch | Heading | |
+|---|---|---|---|
+| `ins` (default) | 0.05° | 0.8° | with RTK GNSS, heading from the magnetometer |
+| `ins_dual_antenna` | 0.05° | 0.2° | heading from two antennas at least 2 m apart |
+| `ahrs` | 0.4° | 1.0° | without GNSS |
+| `exact` | 0 | 0 | |
+
 **Ground truth** (world frame, 50 Hz, equal stamps): `/wamv/ground_truth/odometry`,
 `water_surface` (height and tilt of the water at the hull), `water_velocity`
 (waves plus current), `current`, `wind`; exact antenna position on
-`/wamv/ground_truth/gps/fix`.
+`/wamv/ground_truth/gps/fix`, IMU without errors on `/wamv/ground_truth/imu`.
 
 ## Survey vessels
 
@@ -132,7 +147,7 @@ loss of thrust with speed are not modelled.
 |---|---|
 | 3D LiDAR 16 beams ±15°, 10 Hz sweeps | `/wamv/sensors/lidars/lidar_wamv_sensor/points_filtered` (above water, no self-hits, per-point `time`), `.../points` (raw) |
 | Omniscan 3D 450 SS, ≤ 20 Hz | `/wamv/sensors/sonars/omniscan3d/points`, `.../os3d_point_set` and `.../end_ping_info` (packets of the device), `.../channels` with `sonar_channels:=true` |
-| IMU 200 Hz | `/wamv/sensors/imu/imu/data` (its orientation has no error) |
+| IMU 250 Hz | `/wamv/sensors/imu/imu/data` |
 | GNSS 5 Hz | `/wamv/sensors/gps/gps/fix`, `.../fix_mode` |
 | Front camera 30 Hz | `/wamv/sensors/cameras/front_camera_sensor/image_raw` |
 
@@ -174,9 +189,9 @@ transform, so every sensor frame resolves in `world`.
   `ros2 param set /lidar_sim detection_min_reflectivity 0.0`.
 * **Range accuracy:** compared with exact ray casting of the cliff mesh at the
   ground-truth pose, the median error normal to the surface grows from 1.3 cm
-  (0–20 m) to 4.0 cm (90–130 m), without directional bias. The configured range
-  noise is only 1 cm; the rest comes from Gazebo's GPU ray rendering. It is the
-  error floor of any map built from these clouds.
+  (0–20 m) to 4.0 cm (90–130 m), without directional bias. The range noise that
+  the node adds is only 1 cm (`range_noise`); the rest comes from Gazebo's GPU ray
+  rendering. It is the error floor of any map built from these clouds.
 * **Output fields:** `x y z intensity ring material time signal_db`.
   `signal_db = 10 log10(ρ cos θᵢ / r²)` is the range-dependent return
   strength, and `material` is a ground-truth label.
@@ -239,7 +254,10 @@ epochs, and every line has at least 1.2 m of water within 4 m on both sides
 | `record:=<new folder>` | bag (mcap) of the topics in `survey_recording.yaml`, with the world file, robot description, lines and `survey.yaml`: seed, all conditions and arguments, commit of the build |
 
 The vessel waits 5 s at rest, then follows the lines with line-of-sight guidance
-that compensates current, waves and wind (`src/vrx_gz/path_following.py`).
+that compensates current, waves and wind (`src/vrx_gz/path_following.py`). A new
+plan may come every second: the part already passed is skipped. Without a position
+for more than 2 s the vessel goes on by dead reckoning with heading, thrust and
+the drift seen before.
 `/wamv/survey/leg` names the current part of the way (`line 3`, `transfer`,
 `finished`, `capsized`).
 
@@ -333,8 +351,8 @@ prescribed morphological change.
 ## Generate / modify
 
 `generate_all.sh` runs all generators; the output is deterministic, so
-regenerating gives byte-identical files. Run them individually to change a
-world:
+regenerating gives byte-identical files with the same versions of the Python
+packages. Run them individually to change a world:
 
 ```bash
 cd ~/workspace/simulator/vrx/vrx_gz/worlds/coastal/scripts
