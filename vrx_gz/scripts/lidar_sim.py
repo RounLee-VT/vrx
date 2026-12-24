@@ -20,12 +20,10 @@ per-point ``time`` field (seconds since header.stamp); neither is deskewed.
 from collections import deque
 
 import numpy as np
-import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Duration, Time
-from sensor_msgs.msg import PointCloud2, PointField
+from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 from std_msgs.msg import Header
 import tf2_ros
@@ -33,6 +31,7 @@ import tf2_ros
 from vrx_gz.coastal_materials import MaterialMap
 from vrx_gz.lidar_returns import grid_normals, surface_returns
 from vrx_gz.rolling_scan import RollingScanAssembler
+from vrx_gz.ros_helpers import make_cloud, quat_to_matrix, run_node, seconds
 
 # A snapshot is ~1 MB, sent as many DDS fragments. With best effort one lost
 # fragment discards the whole snapshot: only 25-33 of the 50 Hz arrived.
@@ -46,19 +45,6 @@ FILTERED_DTYPE = np.dtype({
     'names': ['x', 'y', 'z', 'intensity', 'ring', 'material', 'time', 'signal_db'],
     'formats': ['<f4', '<f4', '<f4', '<f4', '<u2', '|u1', '<f4', '<f4'],
     'offsets': [0, 4, 8, 12, 16, 18, 20, 24], 'itemsize': 28})
-FIELD_TYPES = {'<f4': PointField.FLOAT32, '<u2': PointField.UINT16, '|u1': PointField.UINT8}
-
-
-def seconds(stamp):
-    return stamp.sec + stamp.nanosec * 1e-9
-
-
-def quat_to_matrix(q):
-    x, y, z, w = q.x, q.y, q.z, q.w
-    return np.array([
-        [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
-        [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
-        [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)]])
 
 
 class LidarSim(Node):
@@ -179,11 +165,11 @@ class LidarSim(Node):
         header = Header(frame_id=header.frame_id, stamp=(
             Time.from_msg(header.stamp) + Duration(seconds=self.g('time_offset'))).to_msg())
         self.sweeps += 1
-        self.raw_pub.publish(self.make_cloud(header, raw_sweep))
+        self.raw_pub.publish(make_cloud(header, raw_sweep))
         if filtered_sweep is None:
             self.sweeps_without_tf += 1
         else:
-            self.filtered_pub.publish(self.make_cloud(header, filtered_sweep))
+            self.filtered_pub.publish(make_cloud(header, filtered_sweep))
 
     def filter(self, grid, P, valid, normals, has_normal, pose, frame):
         g = self.g
@@ -209,33 +195,6 @@ class LidarSim(Node):
         out['signal_db'] = signal_db[detected]
         return out
 
-    @staticmethod
-    def make_cloud(header, records):
-        dtype = records.dtype
-        cloud = PointCloud2()
-        cloud.header = header
-        cloud.height, cloud.width = 1, len(records)
-        cloud.fields = [PointField(name=name, offset=dtype.fields[name][1], count=1,
-                                   datatype=FIELD_TYPES[dtype.fields[name][0].str])
-                        for name in dtype.names]
-        cloud.is_bigendian = False
-        cloud.point_step = dtype.itemsize
-        cloud.row_step = cloud.point_step * cloud.width
-        cloud.is_dense = True
-        cloud.data = records.tobytes()
-        return cloud
-
-
-def main():
-    rclpy.init()
-    node = LidarSim()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    node.destroy_node()
-    rclpy.try_shutdown()
-
 
 if __name__ == '__main__':
-    main()
+    run_node(LidarSim)

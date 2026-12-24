@@ -12,14 +12,13 @@ as text on <output_topic>_mode, which a real receiver reports as well.
 import json
 
 import numpy as np
-import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Duration, Time
 from sensor_msgs.msg import NavSatFix, NavSatStatus
 from std_msgs.msg import String
 
 from vrx_gz.gnss_errors import MODES, NO_FIX, GnssErrors, ModeSchedule, shift_position
+from vrx_gz.ros_helpers import run_node, seconds
 
 
 class GnssSim(Node):
@@ -55,7 +54,7 @@ class GnssSim(Node):
             f"of the time, outages {g('outages')}, seed {g('seed')}")
 
     def cb(self, msg):
-        t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        t = seconds(msg.header.stamp)
         # Half a millisecond of slack for the rounding of the stamps
         if self.next_time is not None and t < self.next_time - 5e-4:
             return
@@ -83,16 +82,5 @@ class GnssSim(Node):
         self.mode_pub.publish(String(data=mode))
 
 
-def main():
-    rclpy.init()
-    node = GnssSim()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    node.destroy_node()
-    rclpy.try_shutdown()
-
-
 if __name__ == '__main__':
-    main()
+    run_node(GnssSim)

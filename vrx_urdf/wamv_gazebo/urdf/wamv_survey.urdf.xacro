@@ -5,26 +5,19 @@
   Sensors (positions in wamv/base_link: x forward, y port, z up; z = 0 is
   the pontoon bottom, deck ~1.3 m, still-water draft ~0.1 m)
     * 3D LiDAR 16-beam, level mast mount      (0.70, 0.00, 2.30), rpy 0 0 0
-    * Omniscan 3D 450 SS proxy, nadir         (0.40, 0.00, -0.30)
+    * Omniscan 3D 450 SS sonar, nadir         (0.40, 0.00, -0.30)
     * IMU 200 Hz (deck)                       (0.30, -0.20, 1.30)
     * GPS / NavSat (deck, aft)                (-0.85, 0.00, 1.30)
     * Front camera, ground-truth odometry 50 Hz
 
-  Omniscan 3D 450 SS proxy (vendor specs, docs.ceruleansonar.com/c/omniscan3d):
-    modelled:  cross-track fan 90 deg (TX -10 dB), <1 deg angular sampling
-               (0.5 deg), 0.8 deg along-track beam (5 ray rows merged per
-               beam), max 3D range 100 m, up to 20 Hz, sonar-style frame
-               (x = boresight, y = starboard: positive angles to starboard).
-               vrx_gz/scripts/omniscan3d_sim.py adds TOF, power (sonar
-               equation), range noise/quantisation and OS3D_POINT_SET packets.
-    not modelled: interferometric angle noise, auto range and 5 % minimum
-               start range, water-column targets, multipath, refraction,
-               built-in pitch/roll IMU.
+  Omniscan 3D 450 SS: Gazebo has no acoustic sensor. The GPU ray fan below only
+  measures the geometry of everything under water (its visibility mask skips
+  the water surface); vrx_gz/scripts/omniscan3d_sim.py simulates the sound.
+  The fan is wider than the beam of the sonar, 90 deg x 0.8 deg at -10 and
+  -3 dB, so that echoes from its flanks are included.
     Mounting: nadir as requested for now. Cerulean recommends 30-45 deg down
     from horizontal and states the real unit does not support facing straight
     down (it can confuse port/starboard) - use sonar_tilt_deg for side-looking.
-    Gazebo has no acoustic sensor: this is a GPU ray fan whose visibility mask
-    skips the water surface, so it returns seabed geometry.
 -->
 <robot xmlns:xacro="http://ros.org/wiki/xacro" name="WAM-V">
   <!-- Arguments passed by vrx_gz.model.Model.xacro_cmd (kept for compatibility) -->
@@ -46,19 +39,13 @@
 
   <!-- Survey sensor parameters -->
   <xacro:arg name="lidar_type" default="16_beam"/>          <!-- 16_beam | 32_beam -->
-  <xacro:arg name="sonar_beams" default="181"/>             <!-- 0.5 deg over 90 deg -->
-  <xacro:arg name="sonar_swath_deg" default="90"/>
-  <xacro:arg name="sonar_rate" default="20"/>
-  <xacro:arg name="sonar_min_range" default="0.5"/>
-  <xacro:arg name="sonar_max_range" default="100"/>
-  <xacro:arg name="sonar_along_track_deg" default="0.8"/>     <!-- one-way TX beam -->
+  <xacro:arg name="sonar_fan_deg" default="150"/>
+  <xacro:arg name="sonar_fan_rays" default="1501"/>         <!-- 0.1 deg -->
+  <xacro:arg name="sonar_along_track_deg" default="1.6"/>
   <xacro:arg name="sonar_along_track_rays" default="5"/>
-  <!-- Raw ray geometry is kept ideal; range noise/quantisation are applied
-       after beam merging in omniscan3d_sim.py (averaging noisy rays would
-       shrink the noise). -->
-  <xacro:arg name="sonar_range_resolution" default="0.001"/>
-  <xacro:arg name="sonar_noise" default="0.0"/>
-  <xacro:arg name="sonar_tilt_deg" default="0"/>            <!-- 0 = nadir; + rolls boresight to starboard -->
+  <xacro:arg name="sonar_rate" default="20"/>               <!-- pings/s, at most 1 / window -->
+  <xacro:arg name="sonar_max_range" default="100"/>
+  <xacro:arg name="sonar_tilt_deg" default="0"/>            <!-- 0 = nadir, + to starboard -->
   <xacro:arg name="gt_odom_rate" default="50"/>
 
   <xacro:property name="thruster_namespace" value="thrusters/" scope="global"/>
@@ -119,7 +106,7 @@
   <!-- Five 50-Hz snapshots form one time-sliced 10-Hz raw sweep in lidar_sim. -->
   <xacro:lidar name="lidar_wamv" type="$(arg lidar_type)" x="0.7" y="0" z="2.3" R="0" P="0" Y="0" update_rate="50"/>
 
-  <!-- ===== Omniscan 3D 450 SS proxy (hull pole mount between pontoons) ===== -->
+  <!-- ===== Omniscan 3D 450 SS (hull pole mount between pontoons) ===== -->
   <link name="${namespace}/omniscan3d_link">
     <visual>
       <origin xyz="0 0 0.25" rpy="0 0 0"/>
@@ -141,23 +128,23 @@
     <parent link="${namespace}/base_link"/>
     <child link="${namespace}/omniscan3d_link"/>
   </joint>
-  <!-- Sensor frame: x = boresight (down), y = starboard, z = aft
-       (rpy = pi, pi/2, 0), so positive beam angles point to starboard as in
-       OS3D_POINT_SET. sonar_tilt_deg rolls the boresight toward starboard. -->
+  <!-- Sensor frame at tilt 0: x = boresight (down), y = starboard, z = aft, so
+       positive beam angles point to starboard. sonar_tilt_deg turns the
+       boresight about the aft axis: 90 looks to starboard, -90 to port. -->
   <gazebo reference="${namespace}/omniscan3d_link">
     <sensor type="gpu_lidar" name="omniscan3d_sensor">
-      <pose>0 0 0 ${pi - radians($(arg sonar_tilt_deg))} ${pi/2} 0</pose>
+      <pose>0 0 0 ${pi/2} ${pi/2 - radians($(arg sonar_tilt_deg))} ${-pi/2}</pose>
       <update_rate>$(arg sonar_rate)</update_rate>
       <lidar>
         <visibility_mask>7</visibility_mask>
         <scan>
           <horizontal>
-            <samples>$(arg sonar_beams)</samples>
+            <samples>$(arg sonar_fan_rays)</samples>
             <resolution>1</resolution>
-            <min_angle>${-radians($(arg sonar_swath_deg)) / 2}</min_angle>
-            <max_angle>${radians($(arg sonar_swath_deg)) / 2}</max_angle>
+            <min_angle>${-radians($(arg sonar_fan_deg)) / 2}</min_angle>
+            <max_angle>${radians($(arg sonar_fan_deg)) / 2}</max_angle>
           </horizontal>
-          <!-- vertical = along-track (sensor z): rays across the 0.8 deg beam -->
+          <!-- vertical = along-track (sensor z) -->
           <vertical>
             <samples>$(arg sonar_along_track_rays)</samples>
             <resolution>1</resolution>
@@ -166,15 +153,10 @@
           </vertical>
         </scan>
         <range>
-          <min>$(arg sonar_min_range)</min>
+          <min>0.3</min>
           <max>$(arg sonar_max_range)</max>
-          <resolution>$(arg sonar_range_resolution)</resolution>
+          <resolution>0.001</resolution>
         </range>
-        <noise>
-          <type>gaussian</type>
-          <mean>0.0</mean>
-          <stddev>$(arg sonar_noise)</stddev>
-        </noise>
       </lidar>
     </sensor>
   </gazebo>

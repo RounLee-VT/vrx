@@ -51,6 +51,7 @@ from launch_ros.actions import Node
 
 import vrx_gz.launch
 from vrx_gz import survey_conditions
+from vrx_gz import water as water_properties
 from vrx_gz.model import Model
 
 
@@ -74,7 +75,9 @@ def launch(context, *args, **kwargs):
         os.path.join(share, 'worlds', f'{world}.sdf'), os.path.join(log_dir, f'{world}.sdf'),
         survey_conditions.load(cfg('conditions'), cfg('set')), seed, vessel['wind'])
     water_level = conditions['water_level']
-    fresh = world.startswith('claytor_lake')   # reservoir: fresh water, else brackish
+    water = conditions['water']
+    if water['salinity'] is None:
+        water['salinity'] = 0.0 if world.startswith('claytor_lake') else 20.0
     with open(os.path.join(log_dir, 'survey.yaml'), 'w') as f:
         yaml.safe_dump({'world': world, 'vessel': cfg('vessel'), 'seed': seed,
                         'conditions': conditions}, f, sort_keys=False)
@@ -98,11 +101,13 @@ def launch(context, *args, **kwargs):
         robot.xacro_args = {
             'vessel': cfg('vessel'),
             'water_level': water_level,
-            'water_density': 998 if fresh else 1015,
+            'water_density': round(water_properties.density(
+                water['temperature'], water['salinity']), 1),
             'current': f"{current['speed'] * math.cos(direction):.4f} "
                        f"{current['speed'] * math.sin(direction):.4f}",
             'current_std': current['std'],
-            'current_seed': seed}
+            'current_seed': seed,
+            'sonar_tilt_deg': cfg('sonar_tilt')}
     # lidar_sim and gnss_sim publish realistic data under the original names.
     robot.topic_overrides = {
         'sensors/lidars/lidar_wamv_sensor/points':
@@ -152,8 +157,14 @@ def launch(context, *args, **kwargs):
             package='vrx_gz', executable='omniscan3d_sim.py',
             name='omniscan3d_sim', output='screen',
             parameters=[{'use_sim_time': True, 'world': world,
-                         'sound_speed_mps': 1480.0 if fresh else 1500.0,
-                         'absorption_db_per_m': 0.05 if fresh else 0.12}]))
+                         'water_level': water_level,
+                         'temperature': float(water['temperature']),
+                         'salinity': float(water['salinity']),
+                         'assumed_sound_speed': float(water['sonar_sound_speed'] or 0.0),
+                         'wind_speed': float(conditions['wind']['speed']),
+                         'time_offset': conditions['time_offset']['sonar'],
+                         'publish_channels': cfg('sonar_channels').lower() == 'true',
+                         'seed': seed}]))
         if cfg('rviz').lower() == 'true':
             actions.append(Node(
                 package='rviz2', executable='rviz2', name='rviz2', output='log',
@@ -179,6 +190,11 @@ def generate_launch_description():
                               description='file in wamv_gazebo/urdf/vessels'),
         DeclareLaunchArgument('rviz', default_value='true',
                               description='start RViz with the survey layout'),
+        DeclareLaunchArgument('sonar_tilt', default_value='0',
+                              description='boresight of the sonar from the nadir to '
+                                          'starboard [deg]'),
+        DeclareLaunchArgument('sonar_channels', default_value='false',
+                              description='publish the signal of the 16 sonar receivers'),
         DeclareLaunchArgument('lidar_scan_mode', default_value='sequential',
                               description='sequential (default) | instantaneous'),
         DeclareLaunchArgument('rviz_config', default_value='',

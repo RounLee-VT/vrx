@@ -21,6 +21,10 @@ defaults:
     spreading: null             # exponent of cos^n
     number: null                # wave components
   water_level: 0.0              # height above z = 0 of the terrain (tide) [m]
+  water:                        # buoyancy, sound speed and absorption follow
+    temperature: 15.0           # [deg C]
+    salinity: null              # [psu], null: 0 in the lake, 20 at the coast
+    sonar_sound_speed: null     # set in the sonar [m/s], null: the true one
   current:
     speed: 0.0                  # mean [m/s]
     direction_deg: 0.0

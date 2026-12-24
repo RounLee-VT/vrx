@@ -59,6 +59,20 @@ install(
   TARGETS Waves
   DESTINATION lib)
 
+# Sonar signals, called from Python
+find_package(OpenMP REQUIRED)
+add_library(SonarAcoustics SHARED
+  src/SonarAcoustics.cc
+)
+target_compile_options(SonarAcoustics PRIVATE -O3 -fno-math-errno)
+target_link_libraries(SonarAcoustics PRIVATE
+  Eigen3::Eigen
+  OpenMP::OpenMP_CXX
+)
+install(
+  TARGETS SonarAcoustics
+  DESTINATION lib)
+
 # Buoyancy
 add_library(PolyhedraBuoyancyDrag SHARED
   src/PolyhedraBuoyancyDrag.cc
@@ -207,9 +221,13 @@ if(BUILD_TESTING)
   foreach(TEST_NAME
       gnss_errors
       lidar_returns
+      omniscan3d
       rolling_scan
-      survey_conditions)
-    ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py)
+      sonar_acoustics
+      survey_conditions
+      water)
+    ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py
+      APPEND_LIBRARY_DIRS $<TARGET_FILE_DIR:SonarAcoustics>)
   endforeach()
 endif()
 

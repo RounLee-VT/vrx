@@ -1,0 +1,55 @@
+"""Helpers of the simulated sensors: stamps, rotations, PointCloud2, main loop."""
+
+import numpy as np
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.impl.implementation_singleton import rclpy_implementation
+
+from sensor_msgs.msg import PointCloud2, PointField
+
+FIELD_TYPES = {'<f4': PointField.FLOAT32, '<u2': PointField.UINT16,
+               '|u1': PointField.UINT8, '|i1': PointField.INT8}
+
+
+def seconds(stamp):
+    return stamp.sec + stamp.nanosec * 1e-9
+
+
+def quat_to_matrix(q):
+    x, y, z, w = q.x, q.y, q.z, q.w
+    return np.array([
+        [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
+        [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
+        [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)]])
+
+
+def make_cloud(header, records):
+    """PointCloud2 with one field per member of the structured array `records`."""
+    dtype = records.dtype
+    cloud = PointCloud2()
+    cloud.header = header
+    cloud.height, cloud.width = 1, len(records)
+    cloud.fields = [PointField(name=name, offset=dtype.fields[name][1], count=1,
+                               datatype=FIELD_TYPES[dtype.fields[name][0].str])
+                    for name in dtype.names]
+    cloud.is_bigendian = False
+    cloud.point_step = dtype.itemsize
+    cloud.row_step = cloud.point_step * cloud.width
+    cloud.is_dense = True
+    cloud.data = records.tobytes()
+    return cloud
+
+
+def run_node(node_class):
+    """Create a node and spin it until it is stopped."""
+    rclpy.init()
+    node = node_class()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except rclpy_implementation.RCLError:
+        if rclpy.ok():      # else: stopped just before waiting for messages
+            raise
+    node.destroy_node()
+    rclpy.try_shutdown()
