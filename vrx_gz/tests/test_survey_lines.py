@@ -14,6 +14,7 @@ sys.path.insert(0, str(VRX_GZ / 'worlds' / 'coastal' / 'scripts'))
 import gen_survey_lines  # noqa: E402
 
 EXPERIMENTS = VRX_GZ / 'config' / 'survey_experiments.yaml'
+ARGUMENTS = {'world', 'transects', 'speed', 'conditions', 'set', 'line_offset'}
 
 
 def lowest_water(name, offset):
@@ -34,14 +35,14 @@ def test_enough_water_on_the_whole_way(name):
 
 
 def test_enough_water_on_the_other_routes_of_the_example():
-    offsets = {run.get('line_offset', 0.0) for run in read_runs(EXPERIMENTS).values()}
+    offsets = {run.get('line_offset', 0.0) for run in read_runs(EXPERIMENTS, ARGUMENTS).values()}
     assert len(offsets) > 1
     for offset in offsets:
         assert lowest_water('cliff', offset) >= 1.0
 
 
 def test_every_run_is_done_with_every_seed():
-    runs = read_runs(EXPERIMENTS)
+    runs = read_runs(EXPERIMENTS, ARGUMENTS)
     names = {name.rsplit('_seed', 1)[0] for name in runs}
     assert len(runs) == 3 * len(names)
     assert runs['calm_seed2'] == {'world': 'cliff_coast_epoch0', 'transects': 'auto',

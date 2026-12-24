@@ -296,9 +296,10 @@ ros2 run vrx_gz run_surveys.py experiments.yaml /data/experiments --parallel 2
 The file ([example](../../config/survey_experiments.yaml)) lists launch arguments
 per run and the seeds, so that runs can be compared in pairs. Each run gets its
 own recording and log, and `summary.csv` lists status, missing topics, duration,
-distance, energy and the true distance from the lines. An interrupted batch
-continues with the same command; existing recordings are never overwritten. One
-survey needs about 4 CPU cores and 1.1 GB of graphics memory and runs in real time.
+distance, energy and the true distance from the lines. The same command continues
+an interrupted batch: runs that did not finish are repeated, and their old
+recordings are kept under another name. One survey needs about 4 CPU cores and
+1.1 GB of graphics memory and runs in real time.
 
 ## RViz
 

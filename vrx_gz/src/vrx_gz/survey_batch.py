@@ -22,18 +22,28 @@ COUNTS = {
     'gnss_fixes': '/wamv/sensors/gps/gps/fix'}
 
 
-def read_runs(path):
+def read_runs(path, allowed):
     """Launch arguments of each run by its name '<run>_seed<n>', from a YAML file.
 
     The file has the keys `common` (launch arguments of all runs), `seeds` (list)
     and `runs` (name: launch arguments). Arguments of a run replace common ones.
+
+    allowed   names of the arguments; others are refused, since ros2 launch would
+              ignore them and make a survey that was not asked for
     """
     with open(path) as f:
         config = yaml.safe_load(f)
     if min(config['seeds']) < 1:
         raise ValueError('seeds must be 1 or more')
-    return {f'{name}_seed{seed}': {**config.get('common', {}), **(own or {}), 'seed': seed}
-            for name, own in config['runs'].items() for seed in config['seeds']}
+    runs = {name: {**config.get('common', {}), **(own or {})}
+            for name, own in config['runs'].items()}
+    for name, arguments in runs.items():
+        wrong = [key for key, value in arguments.items() if key not in allowed or value is None]
+        if wrong:
+            raise ValueError(f'run {name}: {wrong} unknown, without value or set by '
+                             'run_surveys.py itself (a list needs quotes: lines: "3,4")')
+    return {f'{name}_seed{seed}': {**arguments, 'seed': seed}
+            for name, arguments in runs.items() for seed in config['seeds']}
 
 
 def read_messages(bag, types):

@@ -11,7 +11,7 @@ def test_runs(tmp_path):
     path = tmp_path / 'experiment.yaml'
     path.write_text('common: {vessel: wamv16, speed: 1.5}\nseeds: [1, 2]\n'
                     'runs: {slow: {speed: 1.0}, plain: }\n')
-    runs = read_runs(path)
+    runs = read_runs(path, {'vessel', 'speed'})
     assert list(runs) == ['slow_seed1', 'slow_seed2', 'plain_seed1', 'plain_seed2']
     assert runs['slow_seed2'] == {'vessel': 'wamv16', 'speed': 1.0, 'seed': 2}
     assert runs['plain_seed1'] == {'vessel': 'wamv16', 'speed': 1.5, 'seed': 1}
@@ -21,7 +21,15 @@ def test_seed_zero_is_refused(tmp_path):
     path = tmp_path / 'experiment.yaml'
     path.write_text('seeds: [0, 1]\nruns: {plain: }\n')
     with pytest.raises(ValueError):
-        read_runs(path)
+        read_runs(path, {})
+
+
+@pytest.mark.parametrize('arguments', ['line_ofset: 8', 'lines: 3,4', 'lines: ', 'seed: 5'])
+def test_wrong_arguments_are_refused(tmp_path, arguments):
+    path = tmp_path / 'experiment.yaml'
+    path.write_text(f'seeds: [1]\nruns: {{plain: {{{arguments}}}}}\n')
+    with pytest.raises(ValueError, match='plain'):
+        read_runs(path, {'lines', 'line_offset'})
 
 
 def test_cross_track_errors_on_lines_only():

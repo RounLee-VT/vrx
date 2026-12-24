@@ -1,6 +1,7 @@
 # Example for run_surveys.py: what limits the accuracy of maps and of the change
 # between them. All runs with the same seed get the same waves, gusts, currents
-# and noise, so that two runs differ only in what their arguments say.
+# and noise, so that two runs differ only in what their arguments say. Several
+# lines need quotes: {lines: "3,4"}.
 #
 #   ros2 run vrx_gz run_surveys.py <this file> <new folder> --parallel 2
 

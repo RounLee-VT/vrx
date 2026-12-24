@@ -74,7 +74,7 @@ from vrx_gz import water as water_properties
 from vrx_gz.model import Model
 
 
-def launch(context, *args, **kwargs):
+def launch(context, known_arguments):
     cfg = lambda k: LaunchConfiguration(k).perform(context)  # noqa: E731
     share = get_package_share_directory('vrx_gz')
     world = os.path.splitext(cfg('world'))[0]
@@ -159,6 +159,9 @@ def launch(context, *args, **kwargs):
         robot.topic_overrides['sensors/imu/imu/data'] = 'ground_truth/imu'
 
     actions = [LogInfo(msg=f"Survey conditions: {os.path.join(log_dir, 'survey.yaml')}")]
+    unknown = sorted(set(context.launch_configurations) - known_arguments)
+    if unknown:                 # ros2 launch says nothing about misspelled arguments
+        actions.append(LogInfo(msg=f'WARNING: no such arguments, ignored: {unknown}'))
     if 'GZ_IP' not in os.environ:
         # Gazebo announces its topics on every network interface. With several
         # of them (docker) the UDP buffers overflow and a bridge can miss its
@@ -315,4 +318,5 @@ def generate_launch_description():
     for k in ['x', 'y', 'z', 'R', 'P', 'yaw']:
         args.append(DeclareLaunchArgument(
             k, default_value='', description=f'spawn {k} override'))
-    return LaunchDescription(args + [OpaqueFunction(function=launch)])
+    names = {argument.name for argument in args}
+    return LaunchDescription(args + [OpaqueFunction(function=launch, args=[names])])
