@@ -425,55 +425,37 @@ void WaveVisualPrivate::OnUpdate()
 //////////////////////////////////////////////////
 void WaveVisualPrivate::SetThreeComponents(rendering::ShaderParamsPtr _params)
 {
-  (*_params)["Nwaves"] = static_cast<int>(this->wavefield.Number());
-  float amplitudeV[3] = {
-      static_cast<float>(this->wavefield.Amplitude_V()[0]),
-      static_cast<float>(this->wavefield.Amplitude_V()[1]),
-      static_cast<float>(this->wavefield.Amplitude_V()[2])};
+  const size_t count = std::min<size_t>(this->wavefield.Number(), 3);
+  float amplitudeV[3] = {};
+  float wavenumberV[3] = {};
+  float omegaV[3] = {};
+  float steepnessV[3] = {};
+  float directionV[3][2] = {};
+  for (size_t i = 0; i < count; ++i)
+  {
+    amplitudeV[i] = this->wavefield.Amplitude_V()[i];
+    wavenumberV[i] = this->wavefield.Wavenumber_V()[i];
+    omegaV[i] = this->wavefield.AngularFrequency_V()[i];
+    steepnessV[i] = this->wavefield.Steepness_V()[i];
+    directionV[i][0] = this->wavefield.Direction_V()[i].X();
+    directionV[i][1] = this->wavefield.Direction_V()[i].Y();
+  }
+
+  (*_params)["Nwaves"] = static_cast<int>(count);
   (*_params)["amplitude"].InitializeBuffer(3);
   (*_params)["amplitude"].UpdateBuffer(amplitudeV);
-
-  float wavenumberV[3] = {
-      static_cast<float>(this->wavefield.Wavenumber_V()[0]),
-      static_cast<float>(this->wavefield.Wavenumber_V()[1]),
-      static_cast<float>(this->wavefield.Wavenumber_V()[2])};
   (*_params)["wavenumber"].InitializeBuffer(3);
   (*_params)["wavenumber"].UpdateBuffer(wavenumberV);
-
-  float omegaV[3] = {
-      static_cast<float>(this->wavefield.AngularFrequency_V()[0]),
-      static_cast<float>(this->wavefield.AngularFrequency_V()[1]),
-      static_cast<float>(this->wavefield.AngularFrequency_V()[2])};
   (*_params)["omega"].InitializeBuffer(3);
   (*_params)["omega"].UpdateBuffer(omegaV);
-
-  auto directions0 = this->wavefield.Direction_V()[0];
-  float dir0[2] = {
-      static_cast<float>(directions0.X()),
-      static_cast<float>(directions0.Y())};
-  (*_params)["dir0"].InitializeBuffer(2);
-  (*_params)["dir0"].UpdateBuffer(dir0);
-
-  auto directions1 = this->wavefield.Direction_V()[1];
-  float dir1[2] = {
-      static_cast<float>(directions1.X()),
-      static_cast<float>(directions1.Y())};
-  (*_params)["dir1"].InitializeBuffer(2);
-  (*_params)["dir1"].UpdateBuffer(dir1);
-
-  auto directions2 = this->wavefield.Direction_V()[2];
-  float dir2[2] = {
-      static_cast<float>(directions2.X()),
-      static_cast<float>(directions2.Y())};
-  (*_params)["dir2"].InitializeBuffer(2);
-  (*_params)["dir2"].UpdateBuffer(dir2);
-
-  float steepnessV[3] = {
-      static_cast<float>(this->wavefield.Steepness_V()[0]),
-      static_cast<float>(this->wavefield.Steepness_V()[1]),
-      static_cast<float>(this->wavefield.Steepness_V()[2])};
   (*_params)["steepness"].InitializeBuffer(3);
   (*_params)["steepness"].UpdateBuffer(steepnessV);
+  for (int i = 0; i < 3; ++i)
+  {
+    const std::string name = "dir" + std::to_string(i);
+    (*_params)[name].InitializeBuffer(2);
+    (*_params)[name].UpdateBuffer(directionV[i]);
+  }
 }
 
 //////////////////////////////////////////////////

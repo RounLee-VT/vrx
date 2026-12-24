@@ -50,7 +50,7 @@ public:
 
   /// \brief Average wind velocity
 public:
-  double windMeanVelocity;
+  double windMeanVelocity = 0;
 
   /// \brief User specified gain constant
 public:

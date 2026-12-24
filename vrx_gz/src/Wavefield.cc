@@ -414,6 +414,7 @@ void WavefieldPrivate::Recalculate()
     gzwarn << "Wavefield model specified as <" << this->model
            << "> which is not one of the supported wavefield models: "
            << "PMS, CWR or JONSWAP!!!" << std::endl;
+    this->number = 0;
   }
 }
 

@@ -118,7 +118,7 @@ void main()
 
     // Displacement of point due to wave (Eq. 9)
     P.x -= q*a*dx*s;
-    P.y -= q*a*dx*s;
+    P.y -= q*a*dy*s;
     P.z += a*c;
 
     // Modify normals due to wave displacement (Eq. 10-12)
