@@ -1,14 +1,10 @@
 <?xml version="1.0"?>
 <!--
-  WAM-V survey configuration for coastal mapping tests.
+  Survey vessel for coastal mapping tests. Hull, drag, sensor positions and
+  power come from a file in urdf/vessels/: wamv16 (default) or blueboat.
 
-  Sensors (positions in wamv/base_link: x forward, y port, z up; z = 0 is
-  the pontoon bottom, deck ~1.3 m, still-water draft ~0.1 m)
-    * 3D LiDAR 16-beam, level mast mount      (0.70, 0.00, 2.30), rpy 0 0 0
-    * Omniscan 3D 450 SS sonar, nadir         (0.40, 0.00, -0.30)
-    * IMU 200 Hz (deck)                       (0.30, -0.20, 1.30)
-    * GPS / NavSat (deck, aft)                (-0.85, 0.00, 1.30)
-    * Front camera, ground-truth odometry 50 Hz
+  Sensors: 3D LiDAR (level), Omniscan 3D 450 SS sonar, IMU 200 Hz, GPS, front
+  camera, ground-truth odometry 50 Hz.
 
   Omniscan 3D 450 SS: Gazebo has no acoustic sensor. The GPU ray fan below only
   measures the geometry of everything under water (its visibility mask skips
@@ -27,7 +23,7 @@
   <xacro:arg name="namespace" default="wamv"/>
   <xacro:arg name="macros_file" default="$(find wamv_gazebo)/urdf/macros.xacro"/>
 
-  <!-- Vessel: hull, drag (file in urdf/vessels/) -->
+  <!-- Vessel (file in urdf/vessels/) -->
   <xacro:arg name="vessel" default="wamv16"/>
 
   <!-- Water, set by coastal_survey.launch.py from the survey conditions -->
@@ -55,15 +51,11 @@
   <xacro:property name="shooter_namespace" value="shooters/" scope="global"/>
   <xacro:property name="namespace" value="$(arg namespace)" scope="global"/>
 
-  <!-- Platform, hydrodynamics, thrusters -->
-  <xacro:include filename="$(arg macros_file)"/>
-  <xacro:include filename="$(find wamv_gazebo)/urdf/dynamics/survey_dynamics.xacro"/>
-  <xacro:include filename="$(find wamv_description)/urdf/wamv_base.urdf.xacro"/>
-  <xacro:include filename="$(find wamv_description)/urdf/battery.xacro"/>
-  <xacro:battery prefix="left" position="0 1 0.45" orientation="0 0 0"/>
-  <xacro:battery prefix="right" position="0 -1 0.45" orientation="0 0 0"/>
-  <xacro:include filename="$(find wamv_gazebo)/urdf/thruster_layouts/wamv_aft_thrusters.xacro"/>
+  <!-- Body with thrusters, hydrodynamics -->
   <xacro:property name="vessel" value="${xacro.load_yaml('$(find wamv_gazebo)/urdf/vessels/$(arg vessel).yaml')}"/>
+  <xacro:include filename="$(arg macros_file)"/>
+  <xacro:include filename="$(find wamv_gazebo)/urdf/vessels/${vessel['body']['type']}_body.xacro"/>
+  <xacro:include filename="$(find wamv_gazebo)/urdf/dynamics/survey_dynamics.xacro"/>
   <xacro:survey_dynamics vessel="${vessel}"
     water_level="$(arg water_level)" water_density="$(arg water_density)"
     current="$(arg current)" current_std="$(arg current_std)" current_seed="$(arg current_seed)"/>
@@ -94,19 +86,19 @@
     </plugin>
   </gazebo>
 
-  <xacro:include filename="$(find wamv_description)/urdf/cpu_cases.xacro"/>
-  <xacro:cpu_cases position="-0.15 0 1.53" orientation="0 0 0"/>
-
-  <xacro:wamv_camera name="front_camera" x="0.75" y="0.3" P="${radians(15)}"/>
-  <xacro:wamv_gps name="gps_wamv" x="-0.85"/>
-  <xacro:wamv_imu name="imu_wamv" y="-0.2" update_rate="200"/>
+  <xacro:property name="sensors" value="${vessel['sensors']}"/>
+  <xacro:property name="deck" value="${vessel['body']['deck']}"/>
+  <xacro:wamv_camera name="front_camera" x="${sensors['camera'][0]}" y="${sensors['camera'][1]}"
+    z="${sensors['camera'][2]}" P="${radians(sensors['camera_pitch_deg'])}" post_z_from="${deck}"/>
+  <xacro:wamv_gps name="gps_wamv" x="${sensors['gps'][0]}" y="${sensors['gps'][1]}" z="${sensors['gps'][2]}"/>
+  <xacro:wamv_imu name="imu_wamv" x="${sensors['imu'][0]}" y="${sensors['imu'][1]}" z="${sensors['imu'][2]}"
+    update_rate="200"/>
   <!-- Level mount (pitch 0) so the +/-15 deg fan covers shoreline and cliffs.
-       2.3 m mast: at 1.8 m the -15 deg beams hit the deck CPU cases (~19 %
-       of returns, blocking the aft view). -->
-  <!-- Five 50-Hz snapshots form one time-sliced 10-Hz raw sweep in lidar_sim. -->
-  <xacro:lidar name="lidar_wamv" type="$(arg lidar_type)" x="0.7" y="0" z="2.3" R="0" P="0" Y="0" update_rate="50"/>
+       Five 50-Hz snapshots form one time-sliced 10-Hz raw sweep in lidar_sim. -->
+  <xacro:lidar name="lidar_wamv" type="$(arg lidar_type)" x="${sensors['lidar'][0]}" y="${sensors['lidar'][1]}"
+    z="${sensors['lidar'][2]}" R="0" P="0" Y="0" post_z_from="${deck}" update_rate="50"/>
 
-  <!-- ===== Omniscan 3D 450 SS (hull pole mount between pontoons) ===== -->
+  <!-- ===== Omniscan 3D 450 SS (pole mount between the hulls) ===== -->
   <link name="${namespace}/omniscan3d_link">
     <visual>
       <origin xyz="0 0 0.25" rpy="0 0 0"/>
@@ -124,7 +116,7 @@
   </link>
   <!-- Link frame = vessel axes (x fwd, y port, z up) at the acoustic centre. -->
   <joint name="${namespace}/base_to_omniscan3d_joint" type="fixed">
-    <origin xyz="0.4 0 -0.30" rpy="0 0 0"/>
+    <origin xyz="${sensors['sonar'][0]} ${sensors['sonar'][1]} ${sensors['sonar'][2]}" rpy="0 0 0"/>
     <parent link="${namespace}/base_link"/>
     <child link="${namespace}/omniscan3d_link"/>
   </joint>

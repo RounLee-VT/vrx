@@ -1,0 +1,55 @@
+"""The vessel files of wamv_gazebo give complete robots that float as stated."""
+
+import math
+import os
+import xml.etree.ElementTree as ElementTree
+
+from ament_index_python.packages import get_package_share_directory
+import pytest
+import xacro
+import yaml
+
+URDF = os.path.join(get_package_share_directory('wamv_gazebo'), 'urdf')
+VESSELS = sorted(f[:-5] for f in os.listdir(os.path.join(URDF, 'vessels')) if f.endswith('.yaml'))
+DENSITY = 1014.0    # water of the coastal worlds [kg/m^3]
+
+
+def load(name):
+    """Vessel file and expanded robot description."""
+    with open(os.path.join(URDF, 'vessels', f'{name}.yaml')) as f:
+        vessel = yaml.safe_load(f)
+    document = xacro.process_file(os.path.join(URDF, 'wamv_survey.urdf.xacro'),
+                                  mappings={'vessel': name, 'vrx_sensors_enabled': 'true'})
+    return vessel, ElementTree.fromstring(document.toxml())
+
+
+def displacement(hull, draft):
+    """Mass of the water displaced by both demihulls [kg]."""
+    if 'radius' in hull:
+        r = hull['radius']
+        area = r * r * math.acos((r - draft) / r) - (r - draft) * math.sqrt(2 * r * draft - draft**2)
+    else:
+        area = hull['width'] * draft
+    return 2 * DENSITY * hull['length'] * area
+
+
+@pytest.mark.parametrize('name', VESSELS)
+def test_draft_carries_the_vessel(name):
+    vessel, robot = load(name)
+    mass = sum(float(m.get('value')) for m in robot.iter('mass'))
+    assert displacement(vessel['hull'], vessel['hull']['draft']) == pytest.approx(mass, rel=0.03)
+
+
+@pytest.mark.parametrize('name', VESSELS)
+def test_links_and_thrusters(name):
+    vessel, robot = load(name)
+    links = {link.get('name') for link in robot.iter('link')}
+    for sensor in ('front_camera_link', 'gps_wamv_link', 'imu_wamv_link', 'lidar_wamv_link',
+                   'omniscan3d_link'):
+        assert f'wamv/{sensor}' in links
+    thrusters = [p for p in robot.iter('plugin') if p.get('name') == 'gz::sim::systems::Thruster']
+    assert [p.find('topic').text for p in thrusters] == ['thrusters/left/thrust',
+                                                         'thrusters/right/thrust']
+    joints = {j.get('name') for j in robot.iter('joint')}
+    assert all(p.find('joint_name').text in joints for p in thrusters)
+    assert set(vessel['power']) == {'coefficient', 'hotel', 'battery'}

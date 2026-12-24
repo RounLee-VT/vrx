@@ -1,4 +1,4 @@
-"""Launch a coastal survey world (vrx_gz/worlds) with the survey WAM-V.
+"""Launch a coastal survey world (vrx_gz/worlds) with a survey vessel.
 
   ros2 launch vrx_gz coastal_survey.launch.py world:=nbs_surf_epoch0
   ros2 launch vrx_gz coastal_survey.launch.py world:=cliff_coast_epoch0 rviz:=false
@@ -6,6 +6,7 @@
   ros2 launch vrx_gz coastal_survey.launch.py world:=claytor_lake_calm x:=0 y:=0 yaw:=0
   ros2 launch vrx_gz coastal_survey.launch.py conditions:=moderate seed:=2 \\
       set:="water_level=0.3 gnss=rtk_interrupted"
+  ros2 launch vrx_gz coastal_survey.launch.py vessel:=blueboat
 
 Waves, tide, current, wind, GNSS quality and time stamp errors come from
 config/survey_conditions.yaml. The world file with these conditions, the robot
@@ -150,6 +151,8 @@ def launch(context, *args, **kwargs):
             name='lidar_sim', output='screen',
             parameters=[{'use_sim_time': True, 'world': world,
                          'water_level': water_level, 'margin': 0.0,
+                         'self_box_min': vessel['sensors']['self_box'][0],
+                         'self_box_max': vessel['sensors']['self_box'][1],
                          'time_offset': conditions['time_offset']['lidar'],
                          'seed': seed, 'scan_mode': lidar_scan_mode}]))
         gnss = dict(conditions['gnss'])
@@ -193,7 +196,7 @@ def generate_launch_description():
         DeclareLaunchArgument('seed', default_value='1',
                               description='random draw of waves, gusts and sensor errors'),
         DeclareLaunchArgument('vessel', default_value='wamv16',
-                              description='file in wamv_gazebo/urdf/vessels'),
+                              description='wamv16 | blueboat (wamv_gazebo/urdf/vessels)'),
         DeclareLaunchArgument('rviz', default_value='true',
                               description='start RViz with the survey layout'),
         DeclareLaunchArgument('sonar_tilt', default_value='0',
@@ -211,7 +214,7 @@ def generate_launch_description():
         DeclareLaunchArgument('paused', default_value='false'),
         DeclareLaunchArgument('extra_gz_args', default_value=''),
         DeclareLaunchArgument('urdf', default_value='',
-                              description='robot xacro (default: survey WAM-V)'),
+                              description='robot xacro (default: survey vessel)'),
     ]
     for k in ['x', 'y', 'z', 'R', 'P', 'yaw']:
         args.append(DeclareLaunchArgument(

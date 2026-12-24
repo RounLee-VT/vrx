@@ -57,6 +57,10 @@ class vrx::Surface::Implementation
   /// \brief Demi-hull radius [m].
   public: double hullRadius = 0.213;
 
+  /// \brief Width of a hull with a box-shaped cross-section [m]. 0 for the
+  /// circular one with the hull radius.
+  public: double hullWidth = 0.0;
+
   /// \brief Depth at which the buoyancy of a point stops growing [m].
   public: double maxSubmergence = 0.213;
 
@@ -165,9 +169,15 @@ void Surface::Configure(const sim::Entity &_entity,
     this->dataPtr->hullRadius = _sdf->Get<double>("hull_radius");
   }
 
-  this->dataPtr->maxSubmergence = std::min(_sdf->Get<double>(
-    "max_submergence", this->dataPtr->hullRadius).first,
-    2.0 * this->dataPtr->hullRadius);
+  this->dataPtr->hullWidth = _sdf->Get<double>(
+    "hull_width", this->dataPtr->hullWidth).first;
+  this->dataPtr->maxSubmergence = _sdf->Get<double>(
+    "max_submergence", this->dataPtr->hullRadius).first;
+  if (this->dataPtr->hullWidth <= 0.0)
+  {
+    this->dataPtr->maxSubmergence = std::min(this->dataPtr->maxSubmergence,
+      2.0 * this->dataPtr->hullRadius);
+  }
   this->dataPtr->horizontalWaveForce = _sdf->Get<bool>(
     "horizontal_wave_force", this->dataPtr->horizontalWaveForce).first;
 
@@ -203,6 +213,7 @@ void Surface::Configure(const sim::Entity &_entity,
   gzdbg << "  <link_name>: " << linkName << std::endl;
   gzdbg << "  <vehicle_length>: " << this->dataPtr->hullLength << std::endl;
   gzdbg << "  <hull_radius>: " << this->dataPtr->hullRadius << std::endl;
+  gzdbg << "  <hull_width>: " << this->dataPtr->hullWidth << std::endl;
   gzdbg << "  <max_submergence>: " << this->dataPtr->maxSubmergence
         << std::endl;
   gzdbg << "  <horizontal_wave_force>: " << this->dataPtr->horizontalWaveForce
@@ -275,9 +286,11 @@ void Surface::PreUpdate(const sim::UpdateInfo &_info,
     deltaZ = std::max(deltaZ, 0.0);
     deltaZ = std::min(deltaZ, this->dataPtr->maxSubmergence);
 
+    const double kArea = this->dataPtr->hullWidth > 0.0 ?
+      this->dataPtr->hullWidth * deltaZ :
+      this->CircleSegment(this->dataPtr->hullRadius, deltaZ);
     const float kBuoyForce =
-      this->CircleSegment(this->dataPtr->hullRadius, deltaZ) *
-        this->dataPtr->hullLength / this->dataPtr->points.size() *
+      kArea * this->dataPtr->hullLength / this->dataPtr->points.size() *
           -this->dataPtr->gravity.Z() * this->dataPtr->fluidDensity;
 
     math::Vector3d force(0, 0, kBuoyForce);

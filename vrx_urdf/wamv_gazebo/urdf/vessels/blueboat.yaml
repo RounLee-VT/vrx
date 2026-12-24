@@ -1,0 +1,72 @@
+# Survey vessel: size of a Blue Robotics BlueBoat with LiDAR, camera and sonar.
+# Positions are in base_link: x forward, y port, z up, z = 0 at the keel.
+#
+# Sources
+#   [1] bluerobotics.com/store/boat/blueboat/blueboat: 1.20 x 0.93 m, 14.5 kg
+#       without batteries, 2 x M200, 8.2 kgf static thrust, propeller 112 mm,
+#       about 30 W at 1 m/s, 532 Wh with two batteries
+#   [2] arXiv 2610.12202, Table V "Real-World": drag in surge, sway and yaw and
+#       yaw inertia, identified on the water; wind model of eq. (6)
+#   [3] arXiv 2611.21789: 26.4 kg with sensors; roll stiffness 220 N m/rad from
+#       the hull mesh
+# Everything marked "assumed" is not published.
+
+body:
+  type: catamaran     # simple shapes (catamaran_body.xacro)
+  length: 1.2         # overall, for the shapes only [1]
+  beam: 0.2           # of one hull, for the shapes only (assumed)
+  deck: 0.25          # foot of the sensor posts (assumed)
+  mass: 21.98         # hull, batteries and electronics. With sensors and thrusters 26.4 [3]
+  center_of_mass: [0.0, 0.0, 0.12]    # (assumed)
+  inertia: [2.4, 2.0, 4.3]            # x, y, z: with the other parts Izz = 4.86 [2]; x, y assumed
+
+hull:                 # buoyancy of two identical demihulls
+  length: 1.05        # waterline [2]
+  width: 0.094        # box-shaped cross-section; the width follows from the roll stiffness [3]
+  height: 0.20        # [1], packaged size
+  x: 0.0
+  y: 0.365            # half the distance: overall width less one beam (assumed)
+  strips: 10          # buoyancy points per demihull
+  draft: 0.13         # at rest, measured in simulation; the spawn height uses it [m]
+
+wind: [0.0634, 0.0200, 0.0314]    # [2]; force x, y [N s^2/m^2], yaw moment [N s^2/m]
+
+drag:                 # linear [N s/m, N m s] and quadratic, relative to the water
+  xU: 0.46            # [2]
+  xUU: 6.83
+  yV: 54.89
+  yVV: 114.30
+  nR: 6.38
+  nRR: 18.76
+  zW: 110.0           # heave, roll, pitch: a quarter of critical damping (assumed)
+  zWW: 0.0
+  kP: 12.0
+  kPP: 0.0
+  mQ: 9.0
+  mQQ: 0.0
+
+thrusters:            # fixed, one per hull [1]
+  left: [-0.5, 0.365, -0.02]      # (assumed)
+  right: [-0.5, -0.365, -0.02]
+  diameter: 0.112
+  coefficient: 0.0089 # thrust / (density * diameter^4 * (rad/s)^2) (assumed)
+  max_thrust: 40.0    # [N] each [1]; the loss of thrust with speed is not modelled
+
+sensors:              # positions [m] (assumed)
+  lidar: [0.1, 0.0, 0.75]
+  camera: [0.35, 0.0, 0.45]
+  camera_pitch_deg: 5.0
+  gps: [-0.35, 0.0, 0.3]
+  imu: [0.0, 0.0, 0.25]
+  sonar: [0.35, 0.0, -0.1]
+  self_box: [[-0.75, -0.55, -0.3], [0.75, 0.55, 0.7]]    # LiDAR returns inside are the own vessel
+
+# Electrical power of a thruster: coefficient * thrust^1.5. The coefficient is
+# that of a T200 (0.9 to 1.2 at 76 mm) scaled to the larger propeller.
+# Everything else: 20 W for the electronics, which fills up the 30 W at 1 m/s
+# without payload of [1], 15 W for the sonar (data sheet, maximum) and 8 W for a
+# 16-beam LiDAR (VLP-16, typical). A computer for mapping comes on top.
+power:
+  coefficient: 0.7    # [W/N^1.5]
+  hotel: 43.0         # all but the thrusters [W]
+  battery: 532.0      # [Wh] [1]

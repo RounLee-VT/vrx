@@ -225,6 +225,7 @@ if(BUILD_TESTING)
       rolling_scan
       sonar_acoustics
       survey_conditions
+      vessels
       water)
     ament_add_pytest_test(test_${TEST_NAME} tests/test_${TEST_NAME}.py
       APPEND_LIBRARY_DIRS $<TARGET_FILE_DIR:SonarAcoustics>)

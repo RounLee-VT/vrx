@@ -20,8 +20,14 @@
     <plugin filename="libSurface.so" name="vrx::Surface">
       <link_name>${namespace}/base_link</link_name>
       <hull_length>${hull['length']}</hull_length>
-      <hull_radius>${hull['radius']}</hull_radius>
-      <max_submergence>${2 * hull['radius']}</max_submergence>
+      <xacro:if value="${'radius' in hull}">
+        <hull_radius>${hull['radius']}</hull_radius>
+        <max_submergence>${2 * hull['radius']}</max_submergence>
+      </xacro:if>
+      <xacro:unless value="${'radius' in hull}">
+        <hull_width>${hull['width']}</hull_width>
+        <max_submergence>${hull['height']}</max_submergence>
+      </xacro:unless>
       <horizontal_wave_force>true</horizontal_wave_force>
       <fluid_level>${water_level}</fluid_level>
       <fluid_density>${water_density}</fluid_density>

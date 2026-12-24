@@ -30,7 +30,7 @@ namespace vrx
   /// buoyancy to a collection of points around a given link.
   ///
   /// This system models the vehicle's buoyancy assuming a single hull with a
-  /// cylindrical shape. It's possible to derive from this plugin and provide
+  /// cylindrical or a box shape. It's possible to derive from this plugin and provide
   /// your own buoyancy function at each point. For this purpose you
   /// should override `BuoyancyAtPoint()` in the derived plugin.
   ///
@@ -47,6 +47,8 @@ namespace vrx
   /// * `<hull_radius>` is the radius of the vessel's hull [m].
   /// * `<fluid_level>` is the depth at which the fluid should be in the vehicle
   /// * `<fluid_density>` is the density of the fluid. Default value is 1000.
+  /// * `<hull_width>` is the width of a hull with a box-shaped cross-section
+  ///                  [m]. If present, it replaces `<hull_radius>`.
   /// * `<max_submergence>` is the depth of a point below the water surface at
   ///                       which its buoyancy stops growing [m]. Default value
   ///                       is the hull radius, i.e. a half submerged hull.
