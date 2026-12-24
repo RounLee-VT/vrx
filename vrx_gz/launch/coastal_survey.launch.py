@@ -15,7 +15,8 @@ Besides the standard VRX bridges this starts:
     so everything resolves in the 'world' frame
   * /wamv/ground_truth/odometry (nav_msgs/Odometry, world frame, 50 Hz)
   * lidar_sim: /wamv/sensors/lidars/lidar_wamv_sensor/points_filtered
-    (same time-sliced scan with below-water returns removed only)
+    (same time-sliced scan as a near-IR LiDAR would report it: no below-water
+    or own-hull returns, material-dependent intensity, detection limit)
   * omniscan3d_sim: /wamv/sensors/sonars/omniscan3d/points (x y z angle tof pwr
     pt_type material) and .../os3d_point_set (Cerulean Ping Protocol packets,
     id 3104); pwr uses material-dependent backscatter
