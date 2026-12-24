@@ -78,8 +78,13 @@ class RollingScanTests(unittest.TestCase):
                           'offsets': [0, 12], 'itemsize': 16})
         a = RollingScanAssembler(slices=5, sensor_rate_hz=50)
         result = [feed(a, i * 0.02, dtype=dtype) for i in range(5)][-1]
-        self.assertEqual(result[1].dtype.itemsize, 16)
-        self.assertEqual(result[2].dtype.itemsize, 16)
+        for cloud in result[1:]:
+            self.assertEqual(cloud.dtype.itemsize, 16)
+            data = np.frombuffer(cloud.tobytes(), np.uint8).reshape(-1, 16)
+            has_field = np.zeros(16, dtype=bool)
+            for field, offset in dtype.fields.values():
+                has_field[offset:offset + field.itemsize] = True
+            self.assertFalse(data[:, ~has_field].any())     # not left undefined
         self.assertEqual(len(result[1].tobytes()), WIDTH * 16)
 
 

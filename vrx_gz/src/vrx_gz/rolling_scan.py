@@ -98,6 +98,9 @@ class RollingScanAssembler:
     def join(chunks):
         if any(chunk is None for chunk in chunks):
             return None
-        # NumPy can pack a structured dtype when concatenating, dropping its
-        # padding bytes. Restore the on-wire point layout.
-        return np.concatenate(chunks).astype(chunks[0].dtype)
+        # np.concatenate() on whole records drops the padding bytes, and they
+        # are undefined afterwards. With zeros equal sweeps have equal bytes.
+        out = np.zeros(sum(len(chunk) for chunk in chunks), dtype=chunks[0].dtype)
+        for name in out.dtype.names:
+            out[name] = np.concatenate([chunk[name] for chunk in chunks])
+        return out
