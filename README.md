@@ -12,9 +12,10 @@ work:
   coast, an NBS surf zone (living shoreline, oyster sills, breakwaters), and a
   real NOAA topobathy site at Ocean View, Norfolk VA. The cliff and NBS worlds
   come in three repeat-survey epochs with exact change ground truth.
-* **Survey vessels** — WAM-V 16 or BlueBoat with 3D LiDAR (material-dependent
-  intensity), an Omniscan 3D 450 SS sonar simulated from the sound waves, IMU,
-  GNSS and camera, with realistic errors next to the exact ground truth.
+* **Survey vessels** — WAM-V 16 or BlueBoat with an Ouster OS1-64 LiDAR
+  (material-dependent intensity), an Omniscan 3D 450 SS sonar simulated from the
+  sound waves, IMU, GNSS and camera, with realistic errors next to the exact
+  ground truth.
 * **Survey conditions** — irregular waves, tide, current, wind and the quality of
   the sensors, from one file and with a seed.
 * **Autonomy** — survey lines or plans of your own, path following, energy use,
@@ -69,6 +70,8 @@ ros2 launch vrx_gz coastal_survey.launch.py world:=cliff_coast_epoch0
 | `cliff_coast_epoch0/1/2` | sea-cliff erosion, 3D change detection |
 | `nbs_surf_epoch0/1/2` | surf zone / nature-based solution monitoring |
 | `ocean_view_norfolk` | real Hampton Roads topobathy (NOAA CUDEM) |
+
+The vessel starts near the coast, within the range of the LiDAR.
 
 Options: `conditions:=moderate seed:=2` (waves, wind, current), `vessel:=blueboat`,
 `transects:=auto` (follow the survey lines), `record:=<new folder>`, `rviz:=false`,

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Generate the survey lines of the coastal worlds (config/*_survey_transects.yaml).
 
-The lines are straight and parallel and the same in every epoch of a world.
-Each one is shortened to the part where the water is deep enough in all epochs
-for the vessel with its sonar pole, also at low tide. Worlds made with
+The lines are straight and parallel and the same in every epoch of a world. They
+stay near the coast, where the LiDAR sees it, and those across the shore begin
+there. Each one is shortened to the part where the water is deep enough in all
+epochs for the vessel with its sonar pole, also at low tide. Worlds made with
 gen_ocean_view.py --name get lines from north to south over their whole terrain.
 
 Usage:  python3 gen_survey_lines.py     (after the terrain of the worlds)
@@ -26,17 +27,26 @@ CLEARANCE = 4.0     # with this depth on both sides of the line [m]
 MARGIN = 8.0        # distance to shallower ground ahead [m]
 STEP = 0.5          # [m]
 
-# File prefix: worlds, axis along the lines, their ends on it, first and last
-# position and spacing across it, description
+
+def ocean_view_ends(x):
+    """From the waterline to 130 m off it: this coast does not run along an axis."""
+    waterline = round(-287 - 0.25 * x)
+    return waterline, waterline + 130
+
+
+# File prefix: worlds, axis along the lines, their ends on it (or a function of
+# the position across it), first and last position and spacing across it,
+# description
 SURVEYS = {
     'claytor': (['claytor_lake_calm'], 'x', (-200, 200), (-120, 120, 30),
                 'Survey lines across the basin'),
-    'nbs': ([f'nbs_surf_epoch{e}' for e in range(3)], 'y', (260, 12), (-300, 300, 25),
-            'Cross-shore survey lines, offshore -> onshore'),
-    'cliff': ([f'cliff_coast_epoch{e}' for e in range(3)], 'x', (-200, 200), (85, 135, 25),
+    'nbs': ([f'nbs_surf_epoch{e}' for e in range(3)], 'y', (12, 130), (-300, 300, 25),
+            'Cross-shore survey lines, onshore -> offshore beyond the bar'),
+    'cliff': ([f'cliff_coast_epoch{e}' for e in range(3)], 'x', (-200, 200), (60, 110, 25),
               'Survey lines along the cliff'),
-    'ocean': (['ocean_view_norfolk'], 'y', (250, -300), (-400, 0, 50),
-              'Cross-shore survey lines, offshore -> onshore'),
+    # Every second line begins between two breakwaters, where the LiDAR sees the beach.
+    'ocean': (['ocean_view_norfolk'], 'y', ocean_view_ends, (-455, -31, 53),
+              'Cross-shore survey lines, onshore -> offshore'),
 }
 
 
@@ -111,7 +121,8 @@ def main():
         beds = [load_bed(w) for w in worlds]
         lines = []
         for i, across in enumerate(np.arange(low, high + 1e-6, spacing)):
-            part = deep_part(beds, axis, ends, across)
+            limits = ends(across) if callable(ends) else ends
+            part = deep_part(beds, axis, limits, across)
             if part is None:
                 print(f'[{name}] line {i} left out: too shallow')
                 continue

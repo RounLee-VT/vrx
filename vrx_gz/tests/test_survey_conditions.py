@@ -3,6 +3,7 @@
 import math
 import os
 import re
+from xml.etree import ElementTree
 
 import pytest
 import yaml
@@ -94,3 +95,16 @@ def test_world_file_with_conditions(tmp_path):
     assert float(re.search('<wind_direction>(.*?)<', text).group(1)) == pytest.approx(-60)
     assert '<wind_mean_velocity>8.7<' in text and '<random_seed>7<' in text
     assert '<coeff_vector>0.1 0.2 0.3<' in text
+
+
+def test_window_opens_at_the_vessel(tmp_path):
+    target = tmp_path / 'world.sdf'
+    survey_conditions.write_world(WORLD, target, load('world'), 1, start=(-60.0, 43.0))
+    before, after = ([float(v) for v in ElementTree.parse(f).findtext('.//camera_pose').split()]
+                     for f in (WORLD, target))
+    x, y, z, roll, pitch, yaw = after
+    assert [roll, pitch, yaw] == pytest.approx(before[3:], abs=1e-3)
+    to_water = z / math.tan(pitch)      # to where the middle of the view meets the water
+    assert (x + to_water * math.cos(yaw), y + to_water * math.sin(yaw)) == pytest.approx(
+        (-60.0, 43.0), abs=0.1)
+    assert math.hypot(to_water, z) == pytest.approx(survey_conditions.VIEW_DISTANCE, abs=0.1)

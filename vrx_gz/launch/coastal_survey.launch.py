@@ -97,10 +97,6 @@ def launch(context, known_arguments):
     if cfg('record'):
         log_dir = os.path.abspath(os.path.expanduser(cfg('record')))
         os.makedirs(log_dir)        # fails if it exists: recordings are never overwritten
-    world_file = os.path.join(share, 'worlds', f'{world}.sdf')
-    conditions = survey_conditions.write_world(
-        world_file, os.path.join(log_dir, f'{world}.sdf'), conditions, seed, vessel['wind'])
-    origin = survey_conditions.world_origin(world_file)
     water_level = conditions['water_level']
     water = conditions['water']
     if water['salinity'] is None:
@@ -115,14 +111,6 @@ def launch(context, known_arguments):
     if transects not in ('', 'plan'):
         transects = os.path.abspath(os.path.expanduser(transects))
         shutil.copy(transects, os.path.join(log_dir, 'transects.yaml'))
-    with open(os.path.join(share, 'version.txt')) as f:
-        version = f.read().strip()
-    summary = {'version': version, 'world': world, 'origin': origin, 'vessel': cfg('vessel'),
-               'seed': seed, 'conditions': conditions,
-               'arguments': dict(context.launch_configurations)}
-    with open(os.path.join(log_dir, 'survey.yaml'), 'w') as f:
-        yaml.safe_dump(summary, f, sort_keys=False)
-
     with open(os.path.join(share, 'config', 'coastal_spawn_poses.yaml')) as f:
         pose = list(yaml.safe_load(f).get(world, [0, 0, 0, 0, 0, 0]))
     if transects not in ('', 'plan'):
@@ -134,6 +122,19 @@ def launch(context, known_arguments):
             pose[i] = float(cfg(k))
         elif k == 'z':
             pose[i] += water_level - vessel['hull']['draft']
+
+    world_file = os.path.join(share, 'worlds', f'{world}.sdf')
+    conditions = survey_conditions.write_world(
+        world_file, os.path.join(log_dir, f'{world}.sdf'), conditions, seed, vessel['wind'],
+        pose[:2])
+    origin = survey_conditions.world_origin(world_file)
+    with open(os.path.join(share, 'version.txt')) as f:
+        version = f.read().strip()
+    summary = {'version': version, 'world': world, 'origin': origin, 'vessel': cfg('vessel'),
+               'seed': seed, 'conditions': conditions,
+               'arguments': dict(context.launch_configurations)}
+    with open(os.path.join(log_dir, 'survey.yaml'), 'w') as f:
+        yaml.safe_dump(summary, f, sort_keys=False)
 
     urdf = cfg('urdf') or os.path.join(wamv_share, 'urdf', 'wamv_survey.urdf.xacro')
     robot = Model('wamv', 'wam-v', pose)

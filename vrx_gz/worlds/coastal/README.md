@@ -30,7 +30,7 @@ NOAA data and the rest procedurally, with exact ground truth.
 | `vrx_gz/scripts/` | nodes: `lidar_sim`, `omniscan3d_sim`, `gnss_sim`, `imu_sim`, `path_follower`, `battery_sim`; `run_surveys.py` does many surveys |
 | `vrx_gz/src/vrx_gz/`, `vrx_gz/src/*.cc` | models behind the nodes, wave, buoyancy, drag and wind plugins, sonar signal (tests in `vrx_gz/tests/`) |
 | `vrx_gz/config/coastal_materials.yaml` | LiDAR reflectivity and sonar backscatter per material |
-| `vrx_gz/config/coastal_spawn_poses.yaml` | default spawn pose per world |
+| `vrx_gz/config/coastal_spawn_poses.yaml` | default start of the vessel per world |
 | `vrx_gz/config/fastdds_large_messages.xml` | shared memory for the LiDAR clouds |
 | `vrx_gz/worlds/coastal/scripts/` | generators (`generate_all.sh`, `requirements.txt`) |
 | `vrx_gz/worlds/coastal/ground_truth/` | DEMs, masks, targets, change maps, material maps (**generated, not in git**) |
@@ -68,6 +68,21 @@ announces its topics on every network interface; with several of them (docker)
 its buffers overflow and a bridge can miss a topic for good, typically `/clock`.
 Set `GZ_IP` yourself to connect another computer. To begin again, start a new
 launch: a reset of the world in Gazebo removes the vessel.
+
+**Start.** The vessel starts near the coast, where the LiDAR sees it
+([`coastal_spawn_poses.yaml`](../../config/coastal_spawn_poses.yaml)):
+
+| World | Start | Waterline | LiDAR points per sweep, about |
+|---|---|---|---|
+| `claytor_lake_calm` | north shore, east of the pier, heading west | 33 m | 6400 |
+| `cliff_coast_epoch0/1/2` | in front of the main cave, heading east | 46 m | 17600 |
+| `nbs_surf_epoch0/1/2` | west end of the control beach, heading east | 44–50 m | 900 / 300 / 450 |
+| `ocean_view_norfolk` | between two breakwaters, bow to the sea | 48 m | 700 |
+
+`x:= y:= yaw:=` start it elsewhere, and with survey lines it starts at the first of
+them. The Gazebo window opens 40 m from the vessel, looking to the coast. Until a
+controller runs, the vessel drifts: 3 to 6 m per minute in the default waves of the
+sea worlds, but with `moderate` 13 to 18 m per minute towards their shore.
 
 ## Survey conditions
 
@@ -208,7 +223,8 @@ For another LiDAR change `components/lidar.xacro` and the parameters of `lidar_s
   and 170 m in full sunlight with 1024 columns; with 2048 columns the range is
   [0.84 times as long](https://docs.ouster.com/sensor-docs/docs/sensor-features/sensor-performance)
   (estimate of Ouster). Dry rock (40 %) is seen up to 116 m away, wet rock (20 %)
-  up to 94 m. To keep every return:
+  up to 94 m, a flat beach, which the beams graze, only up to about 50 m. To keep
+  every return:
   `ros2 param set /lidar_sim detection_min_reflectivity 0.0`.
 * **Range noise:** 0.5 cm near the sensor to 3 cm at 143 m (1 σ, `range_noise`).
   These are the limits in the data sheet; the linear increase between them is
@@ -290,9 +306,18 @@ arrives therefore act on the points as in a real sonar.
 ## Survey lines, path following and energy
 
 `transects:=auto` follows the survey lines of the world. They are the same in all
-epochs, and every line has at least 1.2 m of water within 4 m on both sides
-(`gen_survey_lines.py`). They are 25 to 50 m apart, which is more than the swath
-of the sonar in shallow water: for full coverage repeat them with `line_offset`.
+epochs, and those of the sea worlds stay near the coast. Every line has at least
+1.2 m of water within 4 m on both sides (`gen_survey_lines.py`):
+
+| World | Lines |
+|---|---|
+| `claytor_lake_calm` | 9 across the whole basin, 30 m apart, 3.2 km |
+| `cliff_coast_epoch0/1/2` | 3 along the cliff, about 60, 85 and 110 m from it, 1.1 km. The first shows the lower 25 m of the cliff and ends at the sea stacks, the others show almost its whole height |
+| `nbs_surf_epoch0/1/2` | 25 across the shore, 25 m apart, 1.7 km: from shallow water to beyond the bar, 130 m off the waterline |
+| `ocean_view_norfolk` | 9 across the shore, 53 m apart, 0.7 km, up to 130 m off the waterline. Every second one begins between two breakwaters, where the LiDAR sees the beach |
+
+They are further apart than the swath of the sonar in shallow water: for full
+coverage repeat them with `line_offset`.
 
 | Argument | |
 |---|---|
@@ -427,6 +452,8 @@ Rebuild `vrx_gz` afterwards so the assets are installed.
   is shifted so that level becomes z = 0.
 * `--name` keeps the other worlds and makes a new one. The two scripts after it
   find it by its ground truth; its survey lines run from north to south, 50 m apart.
+  When it does not follow these, the vessel starts at the origin of the new world:
+  add a start near the coast to `coastal_spawn_poses.yaml`.
 * `--bounds` can point at any area covered by the same CUDEM tile. For
   another Chesapeake Bay tile, change `TILE_URL` (tile list:
   https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/urllist8483.txt).

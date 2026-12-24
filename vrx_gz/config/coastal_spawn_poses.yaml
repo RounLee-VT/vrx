@@ -1,9 +1,14 @@
-# Default WAM-V spawn pose per world: [x, y, z, roll, pitch, yaw] (ENU, m / rad).
-claytor_lake_calm:  [-60.0, 20.0, 0.0, 0.0, 0.0, 0.0]
-nbs_surf_epoch0:    [0.0, 240.0, 0.0, 0.0, 0.0, -1.5708]
-nbs_surf_epoch1:    [0.0, 240.0, 0.0, 0.0, 0.0, -1.5708]
-nbs_surf_epoch2:    [0.0, 240.0, 0.0, 0.0, 0.0, -1.5708]
-ocean_view_norfolk: [-200.0, 250.0, 0.0, 0.0, 0.0, -1.5708]
-cliff_coast_epoch0: [0.0, 170.0, 0.0, 0.0, 0.0, -1.5708]
-cliff_coast_epoch1: [0.0, 170.0, 0.0, 0.0, 0.0, -1.5708]
-cliff_coast_epoch2: [0.0, 170.0, 0.0, 0.0, 0.0, -1.5708]
+# Default start of the vessel per world: [x, y, z, roll, pitch, yaw] (ENU, m / rad).
+# Near the coast, where the LiDAR sees it: about 50 m from the waterline or less,
+# with at least 1.2 m of water within 12 m, room to drift until a controller runs.
+# The vessel lies along the coast with the land to starboard, at Ocean View
+# between two breakwaters with the bow to the sea. With survey lines it starts at
+# the first of them instead.
+claytor_lake_calm:  [60.0, 118.0, 0.0, 0.0, 0.0, 3.1416]
+nbs_surf_epoch0:    [-60.0, 43.0, 0.0, 0.0, 0.0, 0.0]
+nbs_surf_epoch1:    [-60.0, 43.0, 0.0, 0.0, 0.0, 0.0]
+nbs_surf_epoch2:    [-60.0, 43.0, 0.0, 0.0, 0.0, 0.0]
+ocean_view_norfolk: [-250.0, -185.0, 0.0, 0.0, 0.0, 1.3963]
+cliff_coast_epoch0: [-40.0, 60.0, 0.0, 0.0, 0.0, 0.0]
+cliff_coast_epoch1: [-40.0, 60.0, 0.0, 0.0, 0.0, 0.0]
+cliff_coast_epoch2: [-40.0, 60.0, 0.0, 0.0, 0.0, 0.0]
