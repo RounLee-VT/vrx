@@ -267,7 +267,7 @@ void USVWind::Configure(const sim::Entity &_entity,
         this->dataPtr->node.Advertise<msgs::Twist>(
             sdf->Get<std::string>("topic_wind_velocity"));
     this->dataPtr->windVelocityPeriod =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::round<std::chrono::nanoseconds>(
             std::chrono::duration<double>(1.0 / this->dataPtr->updateRate));
   }
 }
@@ -335,7 +335,7 @@ void USVWind::PreUpdate(
   this->dataPtr->windDirectionPub.Publish(this->dataPtr->windDirMsg);
   const math::Vector3d windVelocity = this->dataPtr->windDirection * velocity;
   if (this->dataPtr->windVelocityPeriod.count() > 0 &&
-      _info.simTime.count() % this->dataPtr->windVelocityPeriod.count() == 0)
+      _info.simTime % this->dataPtr->windVelocityPeriod < _info.dt)
   {
     msgs::Twist windMsg;
     *windMsg.mutable_header()->mutable_stamp() = msgs::Convert(_info.simTime);
