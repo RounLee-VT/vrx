@@ -60,7 +60,8 @@ def surface_returns(points, normals, has_normal, rot, trans, materials, rng,
     world. Returns (intensity, signal_db, material ids, detected mask)."""
     r = np.linalg.norm(points, axis=1)
     u = points / r[:, None]
-    ids, n_dem = materials.classify(points @ rot.T + trans)
+    # The depth maps of the renderer place a point up to 0.11 deg (0.002 rad) off.
+    ids, n_dem = materials.classify(points @ rot.T + trans, 0.1 + 0.002 * r)
     cos_i = np.full(len(points), default_cos)
     has_dem = np.isfinite(n_dem).all(axis=1)
     cos_i[has_dem] = np.abs(np.einsum('ij,ij->i', n_dem[has_dem] @ rot, u[has_dem]))

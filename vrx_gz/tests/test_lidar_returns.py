@@ -20,7 +20,7 @@ def materials(reflectivity, normal=np.nan):
     """Stand-in for MaterialMap: one material, optional DEM normal."""
     return SimpleNamespace(
         table=SimpleNamespace(reflectivity=np.array([reflectivity])),
-        classify=lambda p: (np.zeros(len(p), np.uint8), np.full((len(p), 3), normal)))
+        classify=lambda p, error: (np.zeros(len(p), np.uint8), np.full((len(p), 3), normal)))
 
 
 def returns(points, reflectivity, normals=None, **kwargs):

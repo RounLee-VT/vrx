@@ -23,9 +23,9 @@ worlds/coastal/scripts/gen_material_maps.py) and the property table
 config/coastal_materials.yaml.
 
 Map types:
-  dem    one 2.5D surface: cls, z rasters. A point within `tol` of the
-         surface takes the raster class; points clearly above it are
-         'object' (targets, pilings, other vessels).
+  dem    one 2.5D surface: cls, z rasters. A point on the surface takes the
+         raster class; points above it are 'object' (targets, pilings, other
+         vessels).
   cliff  ground and plateau rasters plus the 3D cliff face / sea stacks:
          points on neither raster surface are rock, sub-classed by height
          (algae in the intertidal band, wet rock in the splash zone).
@@ -90,6 +90,11 @@ class _Raster:
         n /= np.linalg.norm(n, axis=1, keepdims=True)
         return inside, z, self.cls[ri, ci], valid, n, self.slope[ri, ci]
 
+    def tolerance(self, slope, error):
+        """Height above the raster [m] that still counts as its surface: the mesh
+        differs from it inside a cell, and the height of a point has an error."""
+        return error + 0.25 * self.dx * slope
+
 
 class MaterialMap:
     def __init__(self, world, table=None, map_path=None, share_dir=None):
@@ -121,9 +126,10 @@ class MaterialMap:
     def available(self):
         return self.kind is not None
 
-    def classify(self, P, base_tol=0.6):
-        """P: (N, 3) world points. Returns (material ids uint8, surface normals
-        (N, 3) with NaN rows where no surface normal is known)."""
+    def classify(self, P, error=0.1):
+        """P: (N, 3) world points, error: of their heights [m], one or N values.
+        Returns (material ids uint8, surface normals (N, 3) with NaN rows where no
+        surface normal is known)."""
         N = len(P)
         ids = np.full(N, self.unknown_id, np.uint8)
         normals = np.full((N, 3), np.nan)
@@ -132,7 +138,7 @@ class MaterialMap:
         x, y, z = P[:, 0], P[:, 1], P[:, 2]
         if self.kind == 'dem':
             inside, zs, cls, valid, n, slope = self.surface.sample(x, y)
-            tol = base_tol + 1.5 * self.surface.dx * slope
+            tol = self.surface.tolerance(slope, error)
             dz = z - zs
             on = valid & (np.abs(dz) <= tol)
             ids[on] = cls[on]
@@ -146,12 +152,12 @@ class MaterialMap:
         # cliff world
         gi, gz, gcls, gv, gn, gs = self.ground.sample(x, y)
         pi, pz, pcls, pv, pn, ps = self.plateau.sample(x, y)
-        tol_g = base_tol + 1.5 * gs
+        tol_g, tol_p = self.ground.tolerance(gs, error), self.plateau.tolerance(ps, error)
         on_g = gv & (z <= gz + tol_g)          # on (or noisily below) the ground
-        on_p = pv & ~on_g & (np.abs(z - pz) <= base_tol + 1.5 * ps)
+        on_p = pv & ~on_g & (np.abs(z - pz) <= tol_p)
         ids[on_g], normals[on_g] = gcls[on_g], gn[on_g]
         ids[on_p], normals[on_p] = pcls[on_p], pn[on_p]
-        above_p = pv & ~on_g & ~on_p & (z > pz + base_tol + 1.5 * ps)
+        above_p = pv & ~on_g & ~on_p & (z > pz + tol_p)
         ids[above_p] = self.object_id
         face = ~(on_g | on_p | above_p) & (gi | pi)
         ids[face & (z >= 2.6)] = self.rock

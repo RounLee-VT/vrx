@@ -196,7 +196,9 @@ transform, so every sensor frame resolves in `world`.
   ground-truth pose, the median error normal to the surface grows from 1.3 cm
   (0–20 m) to 4.0 cm (90–130 m), without directional bias. The range noise that
   the node adds is only 1 cm (`range_noise`); the rest comes from Gazebo's GPU ray
-  rendering. It is the error floor of any map built from these clouds.
+  rendering. It is the error floor of any map built from these clouds. A ray reads
+  the nearest pixel of depth maps with 512 pixels per 90°, up to 0.11° beside it;
+  more than 2048 samples per turn (instead of 1875) give 1024 pixels, the maximum.
 * **Output fields:** `x y z intensity ring material time signal_db`.
   `signal_db = 10 log10(ρ cos θᵢ / r²)` is the range-dependent return
   strength, and `material` is a ground-truth label.
