@@ -16,6 +16,8 @@ worlds/coastal/README.md).
   sonar = simulate_sonar(world, motion, mount, world='nbs_surf_epoch1', seed=1)
   lidar = simulate_lidar(world, motion, mount, world='nbs_surf_epoch1', seed=1)
 
+The README also describes refraction, bubbles and moving bedforms, which are off by default.
+
 Needs open3d, which is not a dependency of vrx_gz (pip install open3d).
 """
 
@@ -26,6 +28,7 @@ import xml.etree.ElementTree as ElementTree
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
+from vrx_gz.bedforms import SeabedWithBedforms
 from vrx_gz.lidar_returns import LidarModel
 from vrx_gz.rolling_scan import sector_columns
 from vrx_gz.sonar_model import SonarModel
@@ -91,6 +94,12 @@ class WorldSurface:
         rays = np.concatenate(np.broadcast_arrays(origins, directions), axis=-1)
         rays = self.tensor(np.ascontiguousarray(rays, np.float32))
         return self.scene.cast_rays(rays, nthreads=threads)['t_hit'].numpy().astype(np.float64)
+
+    def height(self, x, y):
+        """Height of the highest triangle at horizontal positions [m], -inf without one."""
+        top = float(self.vertices[:, 2].max()) + 1.0
+        above = np.stack(np.broadcast_arrays(x, y, top), axis=-1)
+        return top - self.cast(above, np.array([0.0, 0.0, -1.0]))
 
 
 def _pose(element):
@@ -162,9 +171,9 @@ class Motion:
                     mounts[:, :3, 3], positions.shape)) + positions)
 
 
-def fan_rays():
-    """Unit vectors of the fan of the sonar in its frame, (5, 1501, 3): 150 deg x 1.6 deg."""
-    return _grid_of_rays(np.radians(np.linspace(-75.0, 75.0, 1501)),
+def fan_rays(columns=1501):
+    """Unit vectors of the fan of the sonar in its frame, (5, columns, 3): 150 deg x 1.6 deg."""
+    return _grid_of_rays(np.radians(np.linspace(-75.0, 75.0, columns)),
                          np.radians(np.linspace(-0.8, 0.8, 5)))
 
 
@@ -190,10 +199,16 @@ def _hits(surface, rays, rotation, position, nearest, farthest):
 
 def _sonar_ping(job, k):
     """Detections of ping k: (angle, time, power), (material, path)."""
-    surface, model, rays, times, start, end = job
+    surface, model, rays, times, start, end, bedforms = job
+    relief = None
+    if bedforms is not None:
+        surface = SeabedWithBedforms(surface, bedforms, times[k])
     points = _hits(surface, rays, start[0][k], start[1][k], 0.3, 100.0)
+    if bedforms is not None:
+        places = points @ start[0][k].T + start[1][k]
+        relief = bedforms.relief(places[..., 0], places[..., 1], times[k])
     _, found, material = model.ping(points, (start[0][k], start[1][k]), (end[0][k], end[1][k]),
-                                    times[k])
+                                    times[k], relief)
     return (np.stack([found['angle'], found['time'], found['power']], axis=1),
             np.stack([model.labels(found, material), found['path']], axis=1).astype(np.int8))
 
@@ -236,7 +251,7 @@ _TASK = None
 
 
 def simulate_sonar(surface, motion, mount, start=None, stop=None, rate=20.0, materials=None,
-                   workers=0, **settings):
+                   workers=0, bedforms=None, columns=1501, **settings):
     """All pings of a survey.
 
     surface     WorldSurface
@@ -244,6 +259,8 @@ def simulate_sonar(surface, motion, mount, start=None, stop=None, rate=20.0, mat
     start, stop first and last time [s], default: those of the motion
     rate        pings per second; the window of the range settings limits it
     materials   MaterialMap, default: the one of the setting `world`
+    bedforms    bedforms.Bedforms that move over the surface, default: none
+    columns     rays along the fan. Ripples of less than half a metre need more than 1501
     settings    see sonar_model.SETTINGS
 
     Returns arrays: ping_time (pings,) [s], ping_size (pings,), and for every point angle
@@ -255,8 +272,8 @@ def simulate_sonar(surface, motion, mount, start=None, stop=None, rate=20.0, mat
     last = (motion.times[-1] if stop is None else stop) - model.window
     # Multiples of the interval, like the stamps of Gazebo
     times = interval * np.arange(np.ceil(first / interval - 1e-6), last // interval + 1)
-    job = (surface, model, fan_rays(), times, motion.sensor_poses(times, mount),
-           motion.sensor_poses(times + model.window, mount))
+    job = (surface, model, fan_rays(columns), times, motion.sensor_poses(times, mount),
+           motion.sensor_poses(times + model.window, mount), bedforms)
     pings = _run(_sonar_ping, job, len(times), workers)
     found = np.concatenate([values for values, _ in pings])
     return {'ping_time': times, 'ping_size': np.array([len(v) for v, _ in pings], np.int32),

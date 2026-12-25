@@ -310,8 +310,9 @@ the vessel pitches, and the ways out and back have independent phases.
 * **Rendering error:** Gazebo reads the fan from depth maps with 1024 pixels per 90°,
   too coarse for far and flat ground. This adds echoes over the water surface: 3.5 %
   of the points in a survey with moderate waves, 2.7 % with exact rays (below).
-* Not modelled: refraction by sound speed layers, water-column targets, automatic
-  range.
+* Refraction by layers of different sound speed and bubbles are switched off, see
+  [below](#refraction-bubbles-and-moving-bedforms).
+* Not modelled: water-column targets, automatic range.
 
 ## Survey lines, path following and energy
 
@@ -355,16 +356,150 @@ The motion of the vessel depends neither on the seabed nor on LiDAR and sonar. O
 motion is therefore enough for data over all epochs of a world, over a seabed of your
 own (`WorldSurface.from_heights`) and with other settings or mountings of the sensors.
 
-1. `ranging:=false` runs a survey without LiDAR, sonar and camera, several times faster
-   than real time. Vessel, waves, IMU and GNSS are the same: the positions with and
-   without the sensors differ by 1.4 mm (rms) for the same seed.
+1. `ranging:=false` runs a survey without LiDAR, sonar and camera, about twice as fast as
+   real time: 112 s took 0.8 minutes, and 2.0 minutes with the sensors. With six surveys
+   of 337 s at once each took 2.9 minutes (28 cores). Vessel, waves, IMU and GNSS are the
+   same: the positions with and without the sensors differ by 1.4 mm (rms) for the same
+   seed.
 2. `src/vrx_gz/offline_sensors.py` computes the LiDAR and sonar points for the recorded
    motion with the code of the two nodes and exact rays. It needs `open3d`
-   (`pip install open3d`), and computes a survey of 340 s in about 20 s on 28 cores.
+   (`pip install open3d`). The sonar points of a survey of 337 s take 10 to 12 s on 28
+   cores and about 80 s on 4 cores. Together with a quarter of the LiDAR sweeps, a
+   navigation solution and the files it was 28 to 33 s on 28 cores.
 
 Compared with the points recorded in Gazebo for the same motion: 393.6 and 393.4 sonar
 points per ping, medians of power and range equal to 0.1 dB and 1 cm, 0.06 % more LiDAR
 points.
+
+### Refraction, bubbles and moving bedforms
+
+Three more effects can be added to the sonar. Without them the points are bit for bit the
+same as before.
+
+```python
+import json
+from vrx_gz.bedforms import Bedforms, SeabedWithBedforms, sand_cover
+from vrx_gz.bubbles import whitecap_clouds
+from vrx_gz.coastal_materials import MaterialMap
+from vrx_gz.offline_sensors import WorldSurface, simulate_sonar
+
+world, materials = WorldSurface.from_world('nbs_surf_epoch0'), MaterialMap('nbs_surf_epoch0')
+forms = Bedforms(height=0.2, wavelength=1.6, direction_deg=-90.0, speed=0.25 / 3600.0,
+                 shift=0.0, cover=sand_cover(materials))    # to the shore of nbs_surf
+sonar = simulate_sonar(world, motion, mount, materials=materials, seed=1, bedforms=forms,
+                       sound_speed_profile='[[0.0, 1492.0], [1.0, 1491.0], [2.0, 1485.0]]',
+                       assumed_sound_speed=1490.0,
+                       bubbles=json.dumps(whitecap_clouds(8.7, 4.5, vessel_speed=1.5)))
+z = SeabedWithBedforms(world, forms, times).height(x, y)    # true heights at some times
+```
+
+Motion and mount are explained in `src/vrx_gz/offline_sensors.py`.
+
+`sound_speed_profile` and `bubbles` belong to the settings of the sonar and are therefore
+also parameters of the node `omniscan3d_sim`. Bedforms exist only here, not in Gazebo.
+
+**Refraction** (`src/vrx_gz/refraction.py`). `sound_speed_profile` has pairs of a depth below
+the mean water surface [m] and a sound speed [m/s]. The speed is linear in between, and
+constant above the first and below the last depth; temperature and salinity then only act on
+the absorption. An echo comes after the travel time and from the direction of the bent ray
+(eigenray, made of arcs of circles). `assumed_sound_speed` stays the one speed that the sonar
+is set to; 0 stands for the speed at the depth 0.
+
+* A gradient g moves flat ground by about g x² / (2 c) at the lateral distance x: down when
+  the speed grows with the depth, up when it falls. For 1 (m/s)/m, with the sonar 2.1 m above
+  the ground, this is 0.7, 3.2 and 7.4 cm at 5, 10 and 15 m.
+* In the estuary of the James River the salinity changed by 0.8 psu per metre on average on
+  one day, and by up to 5 psu and 2 °C per metre in thin layers near the bottom
+  ([Bassett et al. 2023](https://doi.org/10.1016/j.pocean.2023.103167)). With
+  `water.sound_speed` (15 °C, 20 psu) this is a gradient of 1, and of 12 (m/s)/m if salinity
+  and temperature grow together.
+* Points in the shadow of the bent rays have no echo: when the speed grows with the depth,
+  the rays leave the ground again.
+* Give as few depths as possible. Points at about the depth of the sonar can need a ray that
+  turns. It is only found if it turns in the layer of the sonar or of the point, whichever has
+  the higher speed; otherwise there is no echo. The same straight line given at 21 instead of 2
+  depths costs a survey 0.04 % of its points for 1 (m/s)/m, and 0.6 % for 6 (m/s)/m.
+* Approximations: the strength of an echo is that of the point at its apparent place. Echoes
+  over the water surface come from mirror images of these places; for 1 (m/s)/m their distance
+  is then 0.05 cm and their angle 0.15° wrong at 15 m. The layers do not follow the waves.
+
+**Bubbles** (`src/vrx_gz/bubbles.py`). `bubbles` has the arguments of `BubbleClouds`:
+
+| | |
+|---|---|
+| `rate` | clouds that reach the sonar per minute, at random times |
+| `duration` | time constant of the exponential decay of the loss of a cloud [s] |
+| `attenuation` | mean loss when a cloud arrives, way out and back together [dB]; exponential distribution |
+
+All echoes of a ping become weaker by the loss, the noise of the receiver stays. Points then
+get lost, and the angles of the others become noisier, both as theory predicts from the
+signal-to-noise ratio (`tests/test_bubbles.py`). `whitecap_clouds` gives the arguments for the
+breaking waves of a sea state. At 1.5 m/s:
+
+| Conditions | Clouds per minute | `duration` | Share of the time in clouds |
+|---|---|---|---|
+| `light` | 0.04 | 0.6 s | 0.04 % |
+| `moderate` | 0.06 | 1.1 s | 0.11 % |
+| `rough` | 0.22 | 1.7 s | 0.61 % |
+
+* From the literature: the share of the sea with whitecaps (Monahan and O'Muircheartaigh
+  1980), and how long dense clouds are seen, the longest third of them for two wave periods on
+  average ([Derakhti et al. 2024](https://doi.org/10.1029/2023JC019753)).
+* Assumed: all clouds stay for two wave periods, a cloud is as long as a tenth of the
+  wavelength, and the mean loss is 10 dB. It depends on size and number of the bubbles, which
+  vary by orders of magnitude.
+* Whitecaps alone hardly matter: a survey of 337 s meets about one cloud in the `rough`
+  conditions. Nothing was found for the bubbles that a small vessel makes itself or meets in
+  the wake of an earlier line, and the surf zone, where many more waves break, is not covered
+  either. Set `rate`, `duration` and `attenuation` yourself for them.
+* Not modelled: clouds that hide only a part of the fan, and echoes from the bubbles.
+
+**Moving bedforms** (`src/vrx_gz/bedforms.py`). `Bedforms` adds ripples or megaripples to the
+seabed. The pattern keeps its shape and moves with a constant speed:
+
+| | Default | |
+|---|---|---|
+| `height`, `wavelength` | 0.2, 1.6 m | from trough to crest, from crest to crest |
+| `direction_deg` | 0 | to which they move: 0 = to the east, 90 = to the north, -90 = to the south |
+| `speed` | 0.25 m/h | given in m/s |
+| `shift` | 0 m | way before the time 0 of this survey; for a later survey `speed` times the time between the surveys |
+| `lee` | 0.3 | share of the wavelength between a crest and the trough in front of it |
+| `irregular` | 0.1 | standard deviation of the place of the crests, in wavelengths |
+| `seed` | 1 | of the irregular crests, the same for all surveys of a site |
+| `cover` | everywhere | share of the height at x and y, `sand_cover(materials)`: only on sand |
+
+* Measured megaripples in the surf zone: 0.1 to 0.5 m high and 1 to 5 m long (Gallagher et al.
+  1998, Nature 394, 165-168); 0.05 to 0.5 m high, 0.12 to 0.13 times as high as long, 0.1 to
+  0.4 m/h towards the shore
+  ([Ngusaru 2000](https://research.library.mun.ca/6595/)). Ripples of waves are steeper, 0.17
+  times as high as long (Wiberg and Harris 1994, J. Geophys. Res. 99, 775-789), and moved by
+  up to 0.8 m per day (Traykovski et al. 1999, J. Geophys. Res. 104, 1505-1524).
+* The beams meet the sum of world and relief at the time of the ping. In a survey over
+  `nbs_surf_epoch0` the heights of 99.98 % of the hits agree with
+  `SeabedWithBedforms.height` within 1 mm. The rest, up to 4 cm, is behind edges of the world.
+* A beam that is almost parallel to the ground can go through a crest, because it is compared
+  with the relief at 17 heights only (`LEVELS`). This happens to 0.1 % of the beams that end 8 to
+  10 m to the side, to 1.3 % at 12.5 to 15 m (less than 1 cm below the top of the crest) and to
+  8 % at 20 to 25 m (up to 6 cm). With 65 heights, one minute of a survey has less than 0.1 % more
+  points, and the relief under the points 10 to 15 m to the side is 0.2 to 0.3 cm higher.
+* The rays are 0.1° apart. With bedforms 0.4 m long, the heights of the points 8 m to the side
+  follow the relief better with more rays: correlation 0.54 for `columns=6001` instead of 0.32,
+  in almost three times the time. Ripples of 0.15 m are too short for the sonar (at most 0.13
+  with both). With the default bedforms, `columns=6001` gives 3 % more points, 7 % more at 15 m
+  to the side, and the same heights within 0.3 cm. Without bedforms it changes nothing.
+* The points show more of the crests than of the troughs, which are partly in the shadow: from
+  10 m to the side on the relief under the points is 4 cm above its mean.
+* The LiDAR does not see the bedforms, they are under water.
+
+One minute of a survey over `nbs_surf_epoch0` with `moderate` waves (points above 13 dB, median
+error of their heights 9.5 to 10.5 m to the side):
+
+| | Computing time | Points | Height error |
+|---|---|---|---|
+| nothing added | 1 | 375,000 | -0.9 cm |
+| speed grows by 1 (m/s)/m | 1.2 | 373,000 | -4.2 cm |
+| 4 clouds per minute of 5 s and 10 dB, 8 seeds | 1 | 304,000 to 364,000, at 15 m 19 to 70 % less | -0.9 to -1.1 cm |
+| `Bedforms()` on sand | 1.8 | 343,000 | -0.4 cm |
 
 ### Many runs
 

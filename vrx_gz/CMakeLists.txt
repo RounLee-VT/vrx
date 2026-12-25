@@ -223,6 +223,8 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_pytest REQUIRED)
   foreach(TEST_NAME
+      bedforms
+      bubbles
       coastal_materials
       geodesy
       gnss_errors
@@ -231,6 +233,7 @@ if(BUILD_TESTING)
       offline_sensors
       omniscan3d
       path_following
+      refraction
       rolling_scan
       ros_helpers
       sonar_acoustics

@@ -11,7 +11,9 @@ import yaml
 
 from vrx_gz import sonar_acoustics as acoustics
 from vrx_gz import water
+from vrx_gz.bubbles import BubbleClouds
 from vrx_gz.coastal_materials import MaterialMap
+from vrx_gz.refraction import SoundSpeedProfile, visible
 from vrx_gz.wave_field import WaveField
 
 WAVE_STEP = 0.25                # distance of the points where waves are computed [m]
@@ -25,8 +27,10 @@ SETTINGS = {
     'salinity': 20.0,               # [psu]
     'wind_speed': 0.0,              # roughness of the water surface [m/s]
     'waves': '',                    # arguments of wave_field.WaveField as YAML, '': flat water
+    'sound_speed_profile': '',      # pairs (depth [m], speed [m/s]) as YAML, '': constant speed
+    'bubbles': '',                  # arguments of bubbles.BubbleClouds as YAML, '': none
     # Settings of the device
-    'assumed_sound_speed': 0.0,     # [m/s], 0: the true one
+    'assumed_sound_speed': 0.0,     # [m/s], 0: the true one (of a profile: at the depth 0)
     'range_min': 0.0,               # [m], at least 5 % of range_max
     'range_max': 35.0,              # [m]
     'range_steps': 1000,
@@ -64,6 +68,12 @@ class SonarModel:
             raise ValueError(f'unknown settings: {sorted(unknown)}')
         self.settings = s = {**SETTINGS, **changes}
         self.true_speed = water.sound_speed(s['temperature'], s['salinity'])
+        self.profile = self.bubbles = None
+        if s['sound_speed_profile']:
+            self.profile = SoundSpeedProfile(yaml.safe_load(s['sound_speed_profile']))
+            self.true_speed = float(self.profile.speed(0.0))
+        if s['bubbles']:
+            self.bubbles = BubbleClouds(s['seed'], **yaml.safe_load(s['bubbles']))
         self.sound_speed = s['assumed_sound_speed'] or self.true_speed
         self.range_min = max(s['range_min'], 0.05 * s['range_max'])
         self.window = 2.0 * s['range_max'] / self.sound_speed
@@ -90,7 +100,7 @@ class SonarModel:
             channels=s['channels'], range_steps=s['range_steps'], threads=s['threads'])
         self.materials = MaterialMap(s['world']) if materials is None else materials
 
-    def ping(self, points, start, end, stamp):
+    def ping(self, points, start, end, stamp, relief=None):
         """Simulate one ping.
 
         points      hits of the rays in the sensor frame, (rows, columns, 3) [m],
@@ -98,6 +108,8 @@ class SonarModel:
         start, end  (R, t) world <- sensor at transmission and at the end of the
                     window (self.window)
         stamp       time of transmission [s]. Seed and stamp fix all random numbers
+        relief      (rows, columns), height of the points above the ground that the
+                    material map knows [m], None: 0
 
         Returns the signal of the channels, the detections (sonar_acoustics.DETECTION)
         and the material of every ray.
@@ -112,11 +124,22 @@ class SonarModel:
         material = np.full(len(rays), self.materials.unknown_id, np.uint8)
         backscatter = np.full(len(rays), s['backscatter_mu_db'])
         if self.materials.available:
-            material[hit] = self.materials.classify(rays[hit] @ rotation.T + position)[0]
+            places = rays[hit] @ rotation.T + position
+            if relief is not None:
+                places[:, 2] -= relief.ravel()[hit]
+            material[hit] = self.materials.classify(places)[0]
             backscatter = self.materials.table.mu_db[material]
         strength = np.where(hit, 10.0 ** (backscatter / 20.0), 0.0)
         if surface <= 0.0:                      # the sonar is out of the water
             strength[:] = 0.0
+        if self.bubbles is not None:
+            strength *= 10.0 ** (-self.bubbles.loss(stamp) / 20.0)
+        if self.profile is not None and surface > 0.0:
+            # From here on the points are where they seem to be, for the speed at the sonar
+            self.sonar.settings.sound_speed = self.profile.speed(surface)
+            rays[hit] = self.profile.apparent_points(rays[hit], up, surface)
+            hit = visible(rays.reshape(rows, columns, 3), hit.reshape(rows, columns), up).ravel()
+            rays[~hit] = strength[~hit] = 0.0
 
         rays = rays.reshape(rows, columns, 3)
         signal, found = self.sonar.ping(
