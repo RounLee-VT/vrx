@@ -13,6 +13,10 @@ from vrx_gz.roots import find_root
 from vrx_gz.sonar_model import SonarModel
 
 PACKAGE = Path(__file__).resolve().parents[1]
+GROUND_TRUTH = PACKAGE / 'worlds/coastal/ground_truth'          # not in the repository
+needs_terrain = pytest.mark.skipif(
+    not (GROUND_TRUTH / 'nbs_surf_epoch0_materials.npz').exists(),
+    reason='ground truth not generated')
 
 
 class Plane:
@@ -123,6 +127,7 @@ def test_rays_without_a_hit():
     assert np.isinf(distance[1:]).all()
 
 
+@needs_terrain
 def test_only_sand_has_bedforms():
     materials = MaterialMap('nbs_surf_epoch0', share_dir=str(PACKAGE))
     raster = materials.surface
@@ -138,6 +143,7 @@ def test_only_sand_has_bedforms():
     assert np.all(relief[~sand] == 0.0) and np.abs(relief[sand]).max() > 0.09
 
 
+@needs_terrain
 def test_crests_stay_sand():
     # The material map takes points above its ground for objects, but not those on bedforms.
     materials = MaterialMap('nbs_surf_epoch0', share_dir=str(PACKAGE))

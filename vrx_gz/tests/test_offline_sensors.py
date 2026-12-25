@@ -14,6 +14,11 @@ from vrx_gz.coastal_materials import MaterialMap
 
 pytestmark = pytest.mark.skipif(find_spec('open3d') is None, reason='open3d is not installed')
 PACKAGE = Path(__file__).resolve().parents[1]
+GROUND_TRUTH = PACKAGE / 'worlds/coastal/ground_truth'          # not in the repository
+needs_terrain = pytest.mark.skipif(
+    not all((GROUND_TRUTH / f'nbs_surf_{name}.npz').exists()
+            for name in ('epoch1', 'epoch0_materials')),
+    reason='ground truth not generated')
 DOWN = np.array([0.0, 0.0, -1.0])
 
 
@@ -60,9 +65,10 @@ def test_heights_become_a_surface():
     assert np.isinf(surface.cast(np.array([[100.0, 0.0, 5.0]]), DOWN)[0])
 
 
+@needs_terrain
 def test_world_file():
     surface = offline.WorldSurface.from_world('nbs_surf_epoch1', str(PACKAGE))
-    z = np.load(PACKAGE / 'worlds/coastal/ground_truth/nbs_surf_epoch1.npz')['z']
+    z = np.load(GROUND_TRUTH / 'nbs_surf_epoch1.npz')['z']
     rows, columns = (values.ravel() for values in np.mgrid[5:495:20, 5:635:20])
     above = np.stack([columns - 320.0, 320.0 - rows, np.full(len(rows), 50.0)], axis=1)
     assert 50.0 - surface.cast(above, DOWN) == pytest.approx(z[rows, columns], abs=1e-3)
@@ -113,6 +119,7 @@ def test_lidar_over_flat_ground():
     assert np.ptp(first) < 75.0 and np.ptp(azimuth) > 355.0
 
 
+@needs_terrain
 def test_other_heights_keep_their_materials():
     materials = MaterialMap('nbs_surf_epoch0', share_dir=str(PACKAGE))
     raised = materials.with_heights(materials.surface.z + 1.0)
@@ -179,6 +186,7 @@ def test_sonar_sees_the_motion_of_bedforms():
     assert np.ptp(compare(None)[0]) < 0.02
 
 
+@needs_terrain
 def test_crests_of_a_survey_stay_sand():
     # The material map takes points above its ground for objects, but not those on bedforms.
     materials = MaterialMap('nbs_surf_epoch0', share_dir=str(PACKAGE))
