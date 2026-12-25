@@ -37,6 +37,22 @@ class BusyNode(Node):
 run_node(BusyNode)
 """
 
+# Like the path follower at the end of a survey
+NODE_THAT_ENDS_ITSELF = """
+import rclpy
+from rclpy.node import Node
+from vrx_gz.ros_helpers import run_node
+
+
+class EndingNode(Node):
+    def __init__(self):
+        super().__init__('ending_node')
+        self.create_timer(0.1, rclpy.try_shutdown)
+
+
+run_node(EndingNode)
+"""
+
 
 def test_shifted_stamps():
     stamp = Time(sec=1, nanosec=4_000_000)
@@ -69,6 +85,12 @@ def test_all_waiting_transforms_are_read_at_once():
         assert np.array_equal(rotation, np.eye(3)) and position.tolist() == [i, 0.0, 0.0]
     node.destroy_node()
     rclpy.shutdown()
+
+
+def test_nodes_may_end_themselves():
+    node = subprocess.run([sys.executable, '-c', NODE_THAT_ENDS_ITSELF], text=True, timeout=30,
+                          env={**os.environ, 'ROS_DOMAIN_ID': '77'}, capture_output=True)
+    assert node.returncode == 0, node.stderr
 
 
 def test_nodes_stop_cleanly_after_several_interrupts():

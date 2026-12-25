@@ -87,7 +87,7 @@ class TransformReader:
 
 
 def run_node(node_class):
-    """Create a node and spin it until it is stopped.
+    """Create a node and spin it until it is stopped or ends itself with rclpy.try_shutdown().
 
     A signal is only noted, and the node stops after the current callback. The
     usual KeyboardInterrupt can arrive anywhere, even while rclpy converts a
@@ -101,10 +101,10 @@ def run_node(node_class):
     node = node_class()
     executor = SingleThreadedExecutor()
     executor.add_node(node)
-    while not signals:
+    while not signals and rclpy.ok():
         executor.spin_once(timeout_sec=0.5)    # without messages look twice per second
     # At its end Python restores the default action, which would kill the process.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     executor.shutdown()
     node.destroy_node()
-    rclpy.shutdown()
+    rclpy.try_shutdown()
