@@ -230,6 +230,7 @@ if(BUILD_TESTING)
       gnss_errors
       imu_errors
       lidar_returns
+      node_settings
       offline_sensors
       omniscan3d
       path_following

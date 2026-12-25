@@ -129,6 +129,8 @@ class LidarSim(Node):
         x, y, z = grid['x'], grid['y'], grid['z']
         valid = (np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
                  & ((x != 0.0) | (y != 0.0) | (z != 0.0)))
+        # The parameters may change while the node runs (ros2 param set)
+        self.model.settings = {name: self.g(name) for name in SETTINGS}
         rng = self.model.generator(stamp)
         P = np.zeros((*grid.shape, 3))
         P[valid] = self.model.add_noise(

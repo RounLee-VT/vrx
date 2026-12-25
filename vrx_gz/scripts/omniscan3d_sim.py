@@ -146,6 +146,9 @@ class Omniscan3DSim(Node):
         fan = pc2.read_points(msg, field_names=('x', 'y', 'z'), skip_nans=False)
         points = np.stack([fan['x'], fan['y'], fan['z']], -1).astype(np.float64)
         points[~np.isfinite(points).all(axis=-1)] = 0.0
+        # These parameters may change while the node runs, the others belong to the device
+        for name in ('water_level', 'backscatter_mu_db', 'seed'):
+            self.model.settings[name] = self.g(name)
         signal, found, material = self.model.ping(
             points.reshape(msg.height, msg.width, 3), start, end, seconds(msg.header.stamp))
         self.publish(msg.header, start[0][2], signal, found, material)
