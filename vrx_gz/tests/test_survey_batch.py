@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from vrx_gz import survey_batch
 from vrx_gz.path_following import Leg
 from vrx_gz.survey_batch import cross_track_errors, read_runs
 
@@ -30,6 +31,20 @@ def test_wrong_arguments_are_refused(tmp_path, arguments):
     path.write_text(f'seeds: [1]\nruns: {{plain: {{{arguments}}}}}\n')
     with pytest.raises(ValueError, match='plain'):
         read_runs(path, {'lines', 'line_offset'})
+
+
+@pytest.mark.parametrize('ranging, missing', [('true', True), ('false', False), ('False', False)])
+def test_sensors_that_are_switched_off_are_not_missing(tmp_path, monkeypatch, ranging, missing):
+    """`ranging: false` in an experiments file becomes ranging:=False."""
+    (tmp_path / 'bag').mkdir()
+    (tmp_path / 'bag/metadata.yaml').write_text(
+        'rosbag2_bagfile_information: {topics_with_message_count: []}\n')
+    (tmp_path / 'survey.yaml').write_text(
+        f"{{version: a, world: b, vessel: c, seed: 1, arguments: {{ranging: '{ranging}'}}}}\n")
+    monkeypatch.setattr(survey_batch, 'read_messages', lambda bag, types: dict.fromkeys(types, []))
+    sonar = survey_batch.COUNTS['sonar_pings']
+    summary = survey_batch.summarize(tmp_path, [sonar])
+    assert summary['missing_topics'] == (sonar if missing else '')
 
 
 def test_cross_track_errors_on_lines_only():

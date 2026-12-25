@@ -46,7 +46,7 @@ pip install -r requirements.txt     # numpy scipy pillow matplotlib pyyaml raste
 ./generate_all.sh                   # ~40 s; --skip-ocean-view to skip the NOAA download
 
 cd ~/workspace/simulator
-colcon build --merge-install --packages-select vrx_gz wamv_gazebo
+colcon build --merge-install --packages-up-to vrx_gz
 #   in an active Python environment without catkin_pkg, add
 #   --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
 source install/setup.bash
@@ -396,7 +396,10 @@ z = SeabedWithBedforms(world, forms, times).height(x, y)    # true heights at so
 Motion and mount are explained in `src/vrx_gz/offline_sensors.py`.
 
 `sound_speed_profile` and `bubbles` belong to the settings of the sonar and are therefore
-also parameters of the node `omniscan3d_sim`. Bedforms exist only here, not in Gazebo.
+also parameters of the node `omniscan3d_sim`. They are strings that the node reads at its
+start. On the command line they need two pairs of quotes, for example
+`-p bubbles:='"{rate: 4.0, duration: 5.0, attenuation: 10.0}"'`. Bedforms exist only here,
+not in Gazebo.
 
 **Refraction** (`src/vrx_gz/refraction.py`). `sound_speed_profile` has pairs of a depth below
 the mean water surface [m] and a sound speed [m/s]. The speed is linear in between, and

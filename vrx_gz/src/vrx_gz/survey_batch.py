@@ -94,7 +94,8 @@ def summarize(folder, topics):
     summary = {'status': 'incomplete', 'version': survey['version'], 'world': survey['world'],
                'vessel': survey['vessel'], 'seed': survey['seed'],
                'missing_topics': ' '.join(t for t in topics if not count.get(t) and not (
-                   arguments.get('ranging') == 'false' and t.startswith(RANGING_TOPICS)))}
+                   arguments.get('ranging', 'true').lower() != 'true'
+                   and t.startswith(RANGING_TOPICS)))}
     summary.update({name: count.get(topic, 0) for name, topic in COUNTS.items()})
 
     messages = read_messages(folder / 'bag', {ODOMETRY: Odometry, LEG: String,

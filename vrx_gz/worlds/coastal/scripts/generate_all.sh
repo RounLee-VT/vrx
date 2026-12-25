@@ -8,7 +8,7 @@
 # generator. Then rebuild so the assets are installed:
 #
 #   ./generate_all.sh
-#   cd ~/workspace/simulator && colcon build --merge-install --packages-select vrx_gz
+#   cd ~/workspace/simulator && colcon build --merge-install --packages-up-to vrx_gz
 #
 # Options:
 #   --skip-ocean-view   skip the real NOAA CUDEM world (needs rasterio and
@@ -64,4 +64,4 @@ $PY gen_material_maps.py
 
 echo
 echo "done. Now rebuild so the assets are installed:"
-echo "  cd ~/workspace/simulator && colcon build --merge-install --packages-select vrx_gz"
+echo "  cd ~/workspace/simulator && colcon build --merge-install --packages-up-to vrx_gz"
